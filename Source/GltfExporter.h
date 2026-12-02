@@ -104,7 +104,7 @@ public:
         std::vector< RgSphericalLightUploadInfo >& resultStorage );
 
 private:
-    void ResolveAttachedPrimitiveLights();
+    void ResolveAttachedPrimitiveLights( size_t preBspLightCount );
 
 private:
     MeshesToTheirPrimitives               scene;

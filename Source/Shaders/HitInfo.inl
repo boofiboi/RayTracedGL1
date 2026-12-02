@@ -251,6 +251,12 @@ ShHitInfo getHitInfoBounce(
     if( ( tr.geometryInstanceFlags & GEOM_INST_FLAG_EXACT_NORMALS ) == 0 )
     {
         h.normal = normalize( tr.normals * baryCoords );
+    #if defined( HITINFO_INL_INDIR )
+        if( dot( h.normal, h.hitPosition - rayOrigin ) > 0 )
+        {
+            h.normal *= -1;
+        }
+    #endif
     }
     else
     {

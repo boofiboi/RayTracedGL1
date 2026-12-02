@@ -197,9 +197,19 @@ float getTriangleLightWeight(const TriangleLight l, const vec3 cellCenter, float
 
 float getSpotLightWeight(const SpotLight l, const vec3 cellCenter, float cellRadius)
 {
+    const DirectionAndLength toCell = calcDirectionAndLengthSafe(l.center, cellCenter);
+    const float cosCenter = dot(l.direction, toCell.dir);
+    const float sinAlpha = clamp(cellRadius * safePositiveRcp(toCell.len), 0.0, 1.0);
+    const float cosAlpha = sqrt(max(0.0, 1.0 - sinAlpha * sinAlpha));
+    const float sinTheta = sqrt(max(0.0, 1.0 - cosCenter * cosCenter));
+    const float cosMinAngle = toCell.len <= cellRadius || cosCenter >= cosAlpha
+        ? 1.0
+        : cosCenter * cosAlpha + sinTheta * sinAlpha;
+
     return 
         getLightColorWeight(l.color) * 
-        calcSolidAngleForSphere(l.radius, max(length(l.center - cellCenter), cellRadius)) *
+        calcSolidAngleForSphere(l.radius, max(toCell.len, cellRadius)) *
+        getSpotFactor(cosMinAngle, l.cosAngleInner, l.cosAngleOuter) *
         isSphereInFront(l.direction, l.center, cellCenter, cellRadius);
 }
 
@@ -311,5 +321,134 @@ LightSample sampleLight(const ShLightEncoded encoded, const vec3 surfPosition, c
         default:                        return emptyLightSample();
     }
 }
+
+#if defined(DESC_SET_GLOBAL_UNIFORM) && defined(DESC_SET_LIGHT_SOURCES)
+bool getLightDirectionAndIrradiance(
+    const ShLightEncoded encoded,
+    const vec3 surfPos,
+    const vec3 surfNormal,
+    out vec3 outLightDir,
+    out vec3 outIrradiance)
+{
+    outLightDir = vec3(0.0);
+    outIrradiance = vec3(0.0);
+
+    vec3 lightColor;
+    float dw;
+
+    switch (encoded.lightType)
+    {
+        case LIGHT_TYPE_SPOT:
+        {
+            const SpotLight l = decodeAsSpotLight(encoded);
+            const DirectionAndLength toLight = calcDirectionAndLengthSafe(surfPos, l.center);
+            const float cosA = max(dot(l.direction, -toLight.dir), 0.0);
+            outLightDir = toLight.dir;
+            lightColor = l.color * getSpotFactor(cosA, l.cosAngleInner, l.cosAngleOuter);
+            dw = calcSolidAngleForSphere(l.radius, toLight.len);
+            break;
+        }
+        case LIGHT_TYPE_SPHERE:
+        {
+            const SphereLight l = decodeAsSphereLight(encoded);
+            const DirectionAndLength toLight = calcDirectionAndLengthSafe(surfPos, l.center);
+            outLightDir = toLight.dir;
+            lightColor = l.color;
+            dw = calcSolidAngleForSphere(l.radius, toLight.len);
+            break;
+        }
+        case LIGHT_TYPE_TRIANGLE:
+        {
+            const TriangleLight l = decodeAsTriangleLight(encoded);
+            const vec3 triCenter = (l.position[0] + l.position[1] + l.position[2]) / 3.0;
+            const DirectionAndLength toLight = calcDirectionAndLengthSafe(surfPos, triCenter);
+            outLightDir = toLight.dir;
+            lightColor = l.color * getPolySpotFactor(l.normal, -toLight.dir);
+            dw = calcSolidAngleForArea(l.area, triCenter, l.normal, surfPos);
+            break;
+        }
+        case LIGHT_TYPE_DIRECTIONAL:
+        {
+            const DirectionalLight l = decodeAsDirectionalLight(encoded);
+            outLightDir = -l.direction;
+            lightColor = l.color;
+            dw = 1.0;
+            break;
+        }
+        default:
+        {
+            return false;
+        }
+    }
+
+    const float nl = max(dot(surfNormal, outLightDir), 0.0);
+    if (nl <= 0.0 || dw <= 0.0)
+    {
+        return false;
+    }
+
+    outIrradiance = dw * nl * lightColor;
+    return true;
+}
+
+bool isChangedLightsDeltaSignificant(const vec3 surfPos, const vec3 surfNormal, float refLum)
+{
+    const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
+    const uint countPrev = min(globalUniform.changedLightCountPrev, MAX_CHANGED_LIGHTS_COUNT);
+    if (globalUniform.frameId == 0 || (countCur == 0 && countPrev == 0))
+    {
+        return false;
+    }
+
+    float diffDelta = 0.0;
+    float diffMax = 0.0;
+
+    for (uint i = 0; i < countCur; i++)
+    {
+        const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
+        const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
+
+        vec3 d;
+        vec3 irrCur;
+        float lCur = 0.0;
+        if (getLightDirectionAndIrradiance(lightSources[curIdx], surfPos, surfNormal, d, irrCur))
+        {
+            lCur = max(0.0, getLuminance(irrCur) / M_PI);
+        }
+
+        float lPrev = 0.0;
+        if (prevIdx != UINT32_MAX)
+        {
+            vec3 irrPrev;
+            if (getLightDirectionAndIrradiance(lightSources_Prev[prevIdx], surfPos, surfNormal, d, irrPrev))
+            {
+                lPrev = max(0.0, getLuminance(irrPrev) / M_PI);
+            }
+        }
+
+        diffDelta += abs(lCur - lPrev);
+        diffMax += max(lCur, lPrev);
+    }
+
+    for (uint i = 0; i < countPrev; i++)
+    {
+        const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
+        if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
+        {
+            vec3 d;
+            vec3 irrPrev;
+            if (getLightDirectionAndIrradiance(lightSources_Prev[prevIdx], surfPos, surfNormal, d, irrPrev))
+            {
+                const float lPrev = max(0.0, getLuminance(irrPrev) / M_PI);
+                diffDelta += lPrev;
+                diffMax += lPrev;
+            }
+        }
+    }
+
+    const float denom = max(diffMax, refLum * 0.25) + 1e-6;
+    return (diffDelta / denom) > 0.15;
+}
+#endif
 
 #endif // LIGHT_H_

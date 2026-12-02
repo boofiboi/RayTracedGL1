@@ -166,6 +166,7 @@ namespace RTGL1
 #define LIGHT_TYPE_SPOT (4)
 #define LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET (0)
 #define LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET (1)
+#define MAX_CHANGED_LIGHTS_COUNT (32)
 #define LIGHT_INDEX_NONE (32767)
 #define LIGHT_GRID_SIZE_X (16)
 #define LIGHT_GRID_SIZE_Y (16)
@@ -287,6 +288,12 @@ struct ShGlobalUniform
     uint32_t volumeLightSourceIndex;
     float volumeFallbackSrcExists;
     float volumeLightMult;
+    uint32_t changedLightCountCur;
+    uint32_t changedLightCountPrev;
+    uint32_t _changedLightsPad0;
+    uint32_t _changedLightsPad1;
+    uint32_t changedLightIndicesCur[32];
+    uint32_t changedLightIndicesPrev[32];
     int32_t instanceGeomInfoOffset[48];
     int32_t instanceGeomInfoOffsetPrev[48];
     int32_t instanceGeomCount[48];

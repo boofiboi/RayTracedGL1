@@ -510,9 +510,52 @@ void RTGL1::LightManager::Add( uint32_t frameIndex, const RgDirectionalLightUplo
                  EncodeAsDirectionalLight( info, mult ) );
 }
 
+namespace
+{
+
+bool AreLightsClose( const RTGL1::ShLightEncoded& a, const RTGL1::ShLightEncoded& b )
+{
+    if( a.lightType != b.lightType )
+    {
+        return false;
+    }
+
+    auto approxEq = []( float x, float y ) {
+        return std::abs( x - y ) <= 1e-4f * ( 1.0f + std::max( std::abs( x ), std::abs( y ) ) );
+    };
+
+    for( int i = 0; i < 3; i++ )
+    {
+        if( !approxEq( a.color[ i ], b.color[ i ] ) )
+        {
+            return false;
+        }
+    }
+    for( int i = 0; i < 4; i++ )
+    {
+        if( !approxEq( a.data_0[ i ], b.data_0[ i ] ) ||
+            !approxEq( a.data_1[ i ], b.data_1[ i ] ) ||
+            !approxEq( a.data_2[ i ], b.data_2[ i ] ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+}
+
 void RTGL1::LightManager::SubmitForFrame( VkCommandBuffer cmd, uint32_t frameIndex )
 {
     CmdLabel label( cmd, "Copying lights" );
+
+    if( dirLightCount > 0 && dirLightIntensityMult != 1.0f )
+    {
+        auto* dst = lightsBuffer->GetMappedAs< ShLightEncoded* >( frameIndex );
+        dst[ LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET ].color[ 0 ] *= dirLightIntensityMult;
+        dst[ LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET ].color[ 1 ] *= dirLightIntensityMult;
+        dst[ LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET ].color[ 2 ] *= dirLightIntensityMult;
+    }
 
     VkDeviceSize lightsSize = sizeof( ShLightEncoded ) *
                               GetLightArrayEnd( regLightCount, dirLightCount );
@@ -569,6 +612,76 @@ void RTGL1::LightManager::SubmitForFrame( VkCommandBuffer cmd, uint32_t frameInd
         barriers.data(),
         0,
         nullptr );
+}
+
+void RTGL1::LightManager::FillChangedLights( ShGlobalUniform* gu, uint32_t frameIndex ) const
+{
+    gu->changedLightCountCur  = 0;
+    gu->changedLightCountPrev = 0;
+
+    if( regLightCount_Prev == 0 && dirLightCount_Prev == 0 )
+    {
+        return;
+    }
+
+    uint32_t prevFrame  = Utils::GetPreviousByModulo( frameIndex, MAX_FRAMES_IN_FLIGHT );
+    uint32_t curStart   = dirLightCount > 0 ? LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET : LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET;
+    uint32_t curEnd     = GetLightArrayEnd( regLightCount, dirLightCount );
+    uint32_t prevStart  = dirLightCount_Prev > 0 ? LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET : LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET;
+    uint32_t prevEnd    = GetLightArrayEnd( regLightCount_Prev, dirLightCount_Prev );
+
+    const auto* curLights  = lightsBuffer->GetMappedAs< const ShLightEncoded* >( frameIndex );
+    const auto* prevLights = lightsBuffer->GetMappedAs< const ShLightEncoded* >( prevFrame );
+    const auto* cur2prev   = curToPrevIndex->GetMappedAs< const uint32_t* >( frameIndex );
+    const auto* prev2cur   = prevToCurIndex->GetMappedAs< const uint32_t* >( frameIndex );
+
+    auto pushCur = [ gu ]( uint32_t idx ) {
+        if( gu->changedLightCountCur < MAX_CHANGED_LIGHTS_COUNT )
+        {
+            gu->changedLightIndicesCur[ gu->changedLightCountCur++ ] = idx;
+        }
+    };
+    auto pushPrev = [ gu ]( uint32_t idx ) {
+        if( gu->changedLightCountPrev < MAX_CHANGED_LIGHTS_COUNT )
+        {
+            gu->changedLightIndicesPrev[ gu->changedLightCountPrev++ ] = idx;
+        }
+    };
+
+    for( int pass = 0; pass < 2; pass++ )
+    {
+        bool wantSpot = ( pass == 0 );
+
+        for( uint32_t c = curStart; c < curEnd; c++ )
+        {
+            if( ( curLights[ c ].lightType == LIGHT_TYPE_SPOT ) != wantSpot )
+            {
+                continue;
+            }
+            uint32_t p = cur2prev[ c ];
+            if( p == UINT32_MAX || p < prevStart || p >= prevEnd )
+            {
+                pushCur( c );
+            }
+            else if( !AreLightsClose( curLights[ c ], prevLights[ p ] ) )
+            {
+                pushCur( c );
+                pushPrev( p );
+            }
+        }
+
+        for( uint32_t p = prevStart; p < prevEnd; p++ )
+        {
+            if( ( prevLights[ p ].lightType == LIGHT_TYPE_SPOT ) != wantSpot )
+            {
+                continue;
+            }
+            if( prev2cur[ p ] == UINT32_MAX )
+            {
+                pushPrev( p );
+            }
+        }
+    }
 }
 
 void RTGL1::LightManager::BarrierLightGrid( VkCommandBuffer cmd, uint32_t frameIndex )

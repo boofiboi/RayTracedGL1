@@ -33,6 +33,7 @@ namespace RTGL1
 {
 
 struct ShLightEncoded;
+struct ShGlobalUniform;
 
 class LightManager
 {
@@ -60,6 +61,7 @@ public:
     void Add( uint32_t frameIndex, const RgSpotLightUploadInfo& info );
 
     void SubmitForFrame( VkCommandBuffer cmd, uint32_t frameIndex );
+    void FillChangedLights( ShGlobalUniform* gu, uint32_t frameIndex ) const;
     void BarrierLightGrid( VkCommandBuffer cmd, uint32_t frameIndex );
 
     VkDescriptorSetLayout GetDescSetLayout() const;
@@ -69,6 +71,7 @@ public:
     {
         auto values = std::span( params.pLightstyleValues, params.lightstyleValuesCount );
         lightstyles.assign( values.begin(), values.end() );
+        dirLightIntensityMult = std::max( 0.0f, params.directionalLightIntensityMult );
     }
 
     static std::optional< uint64_t > TryGetVolumetricLight(
@@ -111,6 +114,7 @@ private:
     VkDescriptorSet       descSets[ MAX_FRAMES_IN_FLIGHT ];
 
     std::vector< float > lightstyles;
+    float                dirLightIntensityMult = 1.0f;
 };
 
 }

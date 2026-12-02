@@ -18,6 +18,11 @@
 namespace RTGL1
 {
 
+class Framebuffers;
+class GlobalUniform;
+class LightManager;
+class ShaderManager;
+
 enum class NrdDenoiserMethod
 {
     Reblur,
@@ -33,7 +38,8 @@ public:
               uint32_t graphicsQueueFamilyIndex,
               std::shared_ptr< Framebuffers > framebuffers,
               const ShaderManager& shaderManager,
-              const GlobalUniform& uniform );
+              const GlobalUniform& uniform,
+              const LightManager& lightManager );
     ~Denoiser() override;
 
     Denoiser( const Denoiser& other ) = delete;
@@ -44,6 +50,7 @@ public:
     void Denoise( VkCommandBuffer cmd,
                   uint32_t frameIndex,
                   const std::shared_ptr< const GlobalUniform >& uniform,
+                  const LightManager& lightManager,
                   RgFloat2D jitter,
                   bool resetAccumulation );
 

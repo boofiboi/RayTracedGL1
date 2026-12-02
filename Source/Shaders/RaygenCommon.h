@@ -258,11 +258,11 @@ ShPayload traceIndirectRay(uint surfInstCustomIndex, vec3 surfPosition, vec3 bou
 
     traceRayEXT(
         topLevelAS,
-        getAdditionalRayFlags(), 
-        cullMask, 
+        0,
+        cullMask,
         0, 0,     // sbtRecordOffset, sbtRecordStride
-        SBT_INDEX_MISS_DEFAULT, 
-        surfPosition, 0.001, bounceDirection, globalUniform.rayLength, 
+        SBT_INDEX_MISS_DEFAULT,
+        surfPosition, 0.001, bounceDirection, globalUniform.rayLength,
         PAYLOAD_INDEX_DEFAULT); 
 
     return g_payload;
@@ -336,12 +336,12 @@ bool traceShadowRay(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreF
     l /= maxDistance;
 
     traceRayEXT(
-        topLevelAS, 
-        gl_RayFlagsSkipClosestHitShaderEXT | getAdditionalRayFlags(), 
-        cullMask, 
+        topLevelAS,
+        gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+        cullMask,
         0, 0, 	// sbtRecordOffset, sbtRecordStride
         SBT_INDEX_MISS_SHADOW, 		// shadow missIndex
-        start, 0.001, l, maxDistance - SHADOW_RAY_EPS, 
+        start, 0.001, l, maxDistance - SHADOW_RAY_EPS,
         PAYLOAD_INDEX_SHADOW);
 
     return g_payloadShadow.isShadowed == 1;
@@ -349,7 +349,8 @@ bool traceShadowRay(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreF
 
 float traceVisibility(const Surface surf, const vec3 lightPosition, uint lightIndex)
 {
-    const vec3 start = surf.position + surf.toViewerDir * RAY_ORIGIN_LEAK_BIAS;
+    const float originBias = max(RAY_ORIGIN_LEAK_BIAS, max(abs(surf.position.x), max(abs(surf.position.y), abs(surf.position.z))) * 1e-5);
+    const vec3 start = surf.position + (surf.toViewerDir + surf.normal) * originBias;
     const vec3 end = lightPosition;
 
     const bool ignoreFirstPersonViewer = (globalUniform.lightIndexIgnoreFPVShadows == lightIndex);
@@ -543,7 +544,7 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
 
         Reservoir temporal = imageLoadReservoir_Prev(pp);
         // renormalize to prevent precision problems
-        normalizeReservoir(temporal, initReservoir.M * 20);
+        normalizeReservoir(temporal, initReservoir.M * 2);
 
         float temporalTargetPdf_curSurf = 0.0;
         if (temporal.selected != LIGHT_INDEX_NONE)
@@ -674,8 +675,13 @@ void traceDirectIllumination( const Surface   surf,
 
     if (reservoir.selected != LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
     {
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+        out_diffuse = min(out_diffuse, vec3(256.0));
+        out_specular = min(out_specular, vec3(256.0));
+    #else
         out_diffuse = min(out_diffuse, vec3(40.0));
         out_specular = min(out_specular, vec3(40.0));
+    #endif
     }
 }
 #endif // LIGHT_SAMPLE_METHOD != LIGHT_SAMPLE_METHOD_NONE

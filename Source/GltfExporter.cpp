@@ -131,6 +131,11 @@ std::filesystem::path GetGltfBinPath( std::filesystem::path gltfPath )
     return gltfPath.replace_extension( ".bin" );
 }
 
+std::filesystem::path GetGltfBinTmpPath( std::filesystem::path gltfPath )
+{
+    return gltfPath.replace_extension( ".bin.tmp" );
+}
+
 std::string GetGltfBinURI( const std::filesystem::path& gltfPath )
 {
     return GetGltfBinPath( gltfPath ).filename().string();
@@ -226,6 +231,7 @@ struct DeepCopyOfPrimitive
     {
         return editor.pbrInfoExists ? Utils::Saturate( editor.pbrInfo.metallicDefault ) : 0.0f;
     }
+    bool IsThinMedia() const { return ( info.flags & RG_MESH_PRIMITIVE_THIN_MEDIA ) != 0; }
 
     cgltf_alpha_mode AlphaMode() const
     {
@@ -281,16 +287,48 @@ struct GltfBin
 {
     explicit GltfBin( const std::filesystem::path& gltfPath )
         : uri( GetGltfBinURI( gltfPath ) )
-        , file( GetGltfBinPath( gltfPath ), std::ios::out | std::ios::trunc | std::ios::binary )
+        , tmpPath( GetGltfBinTmpPath( gltfPath ) )
+        , finalPath( GetGltfBinPath( gltfPath ) )
+        , file( tmpPath, std::ios::out | std::ios::trunc | std::ios::binary )
         , fileOffset( 0 )
         , storage{}
     {
         assert( file );
     }
 
+    ~GltfBin()
+    {
+        if( !committed )
+        {
+            file.close();
+            std::error_code ec;
+            std::filesystem::remove( tmpPath, ec );
+        }
+    }
+
     bool IsOpen() const
     {
         return file.is_open();
+    }
+
+    bool Commit()
+    {
+        file.flush();
+        if( !file )
+        {
+            return false;
+        }
+        file.close();
+        std::error_code ec;
+        std::filesystem::rename( tmpPath, finalPath, ec );
+        if( ec )
+        {
+            std::filesystem::remove( finalPath, ec );
+            ec.clear();
+            std::filesystem::rename( tmpPath, finalPath, ec );
+        }
+        committed = !ec;
+        return committed;
     }
 
     cgltf_buffer* Get()
@@ -303,7 +341,6 @@ struct GltfBin
         return &storage;
     }
 
-    // Returns begin of written data.
     template< typename T >
     size_t Write( std::span< T > bytes )
     {
@@ -317,10 +354,13 @@ struct GltfBin
     }
 
 private:
-    std::string   uri;
-    std::ofstream file;
-    size_t        fileOffset;
-    cgltf_buffer  storage;
+    std::string           uri;
+    std::filesystem::path tmpPath;
+    std::filesystem::path finalPath;
+    std::ofstream         file;
+    size_t                fileOffset;
+    cgltf_buffer          storage;
+    bool                  committed{ false };
 };
 
 
@@ -423,7 +463,7 @@ auto MakeAccessors( size_t                         vertexCount,
         cgltf_accessor{
             .name           = nullptr,
             .component_type = cgltf_component_type_r_8u,
-            .normalized     = false,
+            .normalized     = true,
             .type           = cgltf_type_vec4,
             .offset         = offsetof( RgPrimitiveVertex, color ),
             .count          = vertexCount,
@@ -492,7 +532,7 @@ auto MakeVertexAttributes( std::span< cgltf_accessor > correspondingAccessors )
             .data  = &correspondingAccessors[ ACCESSOR_TEXCOORD ],
         },
         cgltf_attribute{
-            .name  = const_cast< char* >( "COLOR" ),
+            .name  = const_cast< char* >( "COLOR_0" ),
             .type  = cgltf_attribute_type_color,
             .index = 0,
             .data  = &correspondingAccessors[ ACCESSOR_COLOR ],
@@ -501,9 +541,6 @@ auto MakeVertexAttributes( std::span< cgltf_accessor > correspondingAccessors )
 }
 constexpr size_t AttributesPerPrim = std::size(
     std::invoke_result_t< decltype( MakeVertexAttributes ), std::span< cgltf_accessor > >{} );
-
-
-#define copy_ranges swap_ranges
 
 
 struct BeginCount
@@ -546,7 +583,6 @@ auto append_n( std::vector< T >& v, size_t toadd )
 }
 
 
-// Corresponds to RgMeshInfo
 struct GltfRoot
 {
     std::string name;
@@ -558,7 +594,6 @@ struct GltfRoot
     std::span< cgltf_accessor >    accessors;
     std::span< cgltf_attribute >   attributes;
     std::span< cgltf_primitive >   primitives;
-    std::span< cgltf_material >    materials;
     cgltf_mesh*                    mesh;
 
     std::vector< std::shared_ptr< RTGL1::DeepCopyOfPrimitive > > source;
@@ -574,13 +609,11 @@ struct GltfStorage
             BeginCount accessors;
             BeginCount attributes;
             BeginCount primitives;
-            BeginCount materials;
             BeginCount mesh;
             BeginCount thisNode;
         };
         std::queue< Ranges > ranges;
 
-        // alloc
         for( const auto& [ meshNode, prims ] : scene )
         {
             size_t primsPerMesh = prims.size();
@@ -590,7 +623,6 @@ struct GltfStorage
                 .accessors   = append_n( allAccessors, primsPerMesh * AccessorsPerPrim ),
                 .attributes  = append_n( allAttributes, primsPerMesh * AttributesPerPrim ),
                 .primitives  = append_n( allPrimitives, primsPerMesh ),
-                .materials   = append_n( allMaterials, primsPerMesh ),
                 .mesh        = append_n( allMeshes, 1 ),
                 .thisNode    = append_n( allNodes, 1 ),
             } );
@@ -598,7 +630,6 @@ struct GltfStorage
         BeginCount lightsbc = append_n( allNodes, lightCount );
         BeginCount worldbc  = append_n( allNodes, 1 );
 
-        // resolve pointers
         for( const auto& [ meshNode, prims ] : scene )
         {
             const Ranges r = ranges.front();
@@ -612,7 +643,6 @@ struct GltfStorage
                 .accessors   = r.accessors.ToSpan( allAccessors ),
                 .attributes  = r.attributes.ToSpan( allAttributes ),
                 .primitives  = r.primitives.ToSpan( allPrimitives ),
-                .materials   = r.materials.ToSpan( allMaterials ),
                 .mesh        = r.mesh.ToPointer( allMeshes ),
                 .source      = prims,
             };
@@ -638,11 +668,10 @@ struct GltfStorage
     std::vector< cgltf_accessor >    allAccessors;
     std::vector< cgltf_attribute >   allAttributes;
     std::vector< cgltf_primitive >   allPrimitives;
-    std::vector< cgltf_material >    allMaterials;
     std::vector< cgltf_mesh >        allMeshes;
     std::vector< cgltf_node >        allNodes;
 
-    std::vector< GltfRoot > roots; // each corresponds to RgMeshInfo
+    std::vector< GltfRoot > roots;
 
     cgltf_node*                world{ nullptr };
     std::vector< cgltf_node* > worldChildren;
@@ -808,6 +837,9 @@ cgltf_material MakeMaterial( const RTGL1::DeepCopyOfPrimitive& rgprim,
         metallicRoughness.roughness_factor = 1.0f;
     }
 
+    const bool isDoubleSided =
+        ( rgprim.AlphaMode() == cgltf_alpha_mode_mask ) || rgprim.IsThinMedia();
+
     return cgltf_material{
         .name                        = nullptr,
         .has_pbr_metallic_roughness  = true,
@@ -836,7 +868,7 @@ cgltf_material MakeMaterial( const RTGL1::DeepCopyOfPrimitive& rgprim,
         .emissive_factor             = { rgprim.Emissive(), rgprim.Emissive(), rgprim.Emissive() },
         .alpha_mode                  = rgprim.AlphaMode(),
         .alpha_cutoff                = 0.5f,
-        .double_sided                = false,
+        .double_sided                = isDoubleSided,
         .unlit                       = false,
         .extras                      = { .data = nullptr },
     };
@@ -1122,6 +1154,49 @@ struct WorldTri
     RgFloat3D bmax;
 };
 
+struct WorldTriGrid
+{
+    float                                          invCellSize{ 1.0f };
+    std::unordered_map< uint64_t, std::vector< uint32_t > > cells;
+    std::vector< WorldTri >                        tris;
+
+    static uint64_t CellKey( int64_t x, int64_t y, int64_t z )
+    {
+        size_t h = 0;
+        HashCombine( h, x );
+        HashCombine( h, y );
+        HashCombine( h, z );
+        return uint64_t( h );
+    }
+
+    void Build( std::vector< WorldTri >&& inTris, float cellSize )
+    {
+        tris        = std::move( inTris );
+        invCellSize = 1.0f / std::max( cellSize, 1e-3f );
+        cells.clear();
+        for( uint32_t idx = 0; idx < uint32_t( tris.size() ); idx++ )
+        {
+            const WorldTri& t    = tris[ idx ];
+            const int64_t   minX = int64_t( std::floor( t.bmin.data[ 0 ] * invCellSize ) );
+            const int64_t   minY = int64_t( std::floor( t.bmin.data[ 1 ] * invCellSize ) );
+            const int64_t   minZ = int64_t( std::floor( t.bmin.data[ 2 ] * invCellSize ) );
+            const int64_t   maxX = int64_t( std::floor( t.bmax.data[ 0 ] * invCellSize ) );
+            const int64_t   maxY = int64_t( std::floor( t.bmax.data[ 1 ] * invCellSize ) );
+            const int64_t   maxZ = int64_t( std::floor( t.bmax.data[ 2 ] * invCellSize ) );
+            for( int64_t z = minZ; z <= maxZ; z++ )
+            {
+                for( int64_t y = minY; y <= maxY; y++ )
+                {
+                    for( int64_t x = minX; x <= maxX; x++ )
+                    {
+                        cells[ CellKey( x, y, z ) ].push_back( idx );
+                    }
+                }
+            }
+        }
+    }
+};
+
 float VecDot( const RgFloat3D& a, const RgFloat3D& b )
 {
     return a.data[ 0 ] * b.data[ 0 ] + a.data[ 1 ] * b.data[ 1 ] + a.data[ 2 ] * b.data[ 2 ];
@@ -1178,9 +1253,9 @@ bool RayIntersectsTri( const RgFloat3D& origin,
     return false;
 }
 
-bool HasSegmentClearance( const RgFloat3D&               a,
-                         const RgFloat3D&               b,
-                         const std::vector< WorldTri >& worldTris )
+bool HasSegmentClearance( const RgFloat3D&    a,
+                         const RgFloat3D&    b,
+                         const WorldTriGrid& grid )
 {
     RgFloat3D delta = VecSub( b, a );
     float     len   = RTGL1::Utils::Length( delta.data );
@@ -1197,49 +1272,93 @@ bool HasSegmentClearance( const RgFloat3D&               a,
     float     maxZ  = std::max( a.data[ 2 ], b.data[ 2 ] ) + 0.1f;
     float     maxT  = len * 0.96f;
 
-    for( const WorldTri& tri : worldTris )
+    const int64_t cMinX = int64_t( std::floor( minX * grid.invCellSize ) );
+    const int64_t cMinY = int64_t( std::floor( minY * grid.invCellSize ) );
+    const int64_t cMinZ = int64_t( std::floor( minZ * grid.invCellSize ) );
+    const int64_t cMaxX = int64_t( std::floor( maxX * grid.invCellSize ) );
+    const int64_t cMaxY = int64_t( std::floor( maxY * grid.invCellSize ) );
+    const int64_t cMaxZ = int64_t( std::floor( maxZ * grid.invCellSize ) );
+
+    for( int64_t cz = cMinZ; cz <= cMaxZ; cz++ )
     {
-        if( tri.bmax.data[ 0 ] < minX || tri.bmin.data[ 0 ] > maxX ||
-            tri.bmax.data[ 1 ] < minY || tri.bmin.data[ 1 ] > maxY ||
-            tri.bmax.data[ 2 ] < minZ || tri.bmin.data[ 2 ] > maxZ )
+        for( int64_t cy = cMinY; cy <= cMaxY; cy++ )
         {
-            continue;
-        }
-        float t = 0.0f;
-        if( RayIntersectsTri( a, dir, tri, maxT, t ) && t > len * 0.04f )
-        {
-            return false;
+            for( int64_t cx = cMinX; cx <= cMaxX; cx++ )
+            {
+                auto it = grid.cells.find( WorldTriGrid::CellKey( cx, cy, cz ) );
+                if( it == grid.cells.end() )
+                {
+                    continue;
+                }
+                for( uint32_t triIdx : it->second )
+                {
+                    const WorldTri& tri = grid.tris[ triIdx ];
+                    if( tri.bmax.data[ 0 ] < minX || tri.bmin.data[ 0 ] > maxX ||
+                        tri.bmax.data[ 1 ] < minY || tri.bmin.data[ 1 ] > maxY ||
+                        tri.bmax.data[ 2 ] < minZ || tri.bmin.data[ 2 ] > maxZ )
+                    {
+                        continue;
+                    }
+                    float t = 0.0f;
+                    if( RayIntersectsTri( a, dir, tri, maxT, t ) && t > len * 0.04f )
+                    {
+                        return false;
+                    }
+                }
+            }
         }
     }
     return true;
 }
 
-float ComputeClearanceAlongNormal( const RgFloat3D&               origin,
-                                   const RgFloat3D&               normal,
-                                   float                          maxProbeDist,
-                                   const std::vector< WorldTri >& worldTris )
+float ComputeClearanceAlongNormal( const RgFloat3D&    origin,
+                                   const RgFloat3D&    normal,
+                                   float               maxProbeDist,
+                                   const WorldTriGrid& grid )
 {
-    float bestT = maxProbeDist;
+    float     bestT = maxProbeDist;
     RgFloat3D endPt = origin + normal * maxProbeDist;
-    float rMinX = std::min( origin.data[ 0 ], endPt.data[ 0 ] ) - 0.1f;
-    float rMinY = std::min( origin.data[ 1 ], endPt.data[ 1 ] ) - 0.1f;
-    float rMinZ = std::min( origin.data[ 2 ], endPt.data[ 2 ] ) - 0.1f;
-    float rMaxX = std::max( origin.data[ 0 ], endPt.data[ 0 ] ) + 0.1f;
-    float rMaxY = std::max( origin.data[ 1 ], endPt.data[ 1 ] ) + 0.1f;
-    float rMaxZ = std::max( origin.data[ 2 ], endPt.data[ 2 ] ) + 0.1f;
+    float     rMinX = std::min( origin.data[ 0 ], endPt.data[ 0 ] ) - 0.1f;
+    float     rMinY = std::min( origin.data[ 1 ], endPt.data[ 1 ] ) - 0.1f;
+    float     rMinZ = std::min( origin.data[ 2 ], endPt.data[ 2 ] ) - 0.1f;
+    float     rMaxX = std::max( origin.data[ 0 ], endPt.data[ 0 ] ) + 0.1f;
+    float     rMaxY = std::max( origin.data[ 1 ], endPt.data[ 1 ] ) + 0.1f;
+    float     rMaxZ = std::max( origin.data[ 2 ], endPt.data[ 2 ] ) + 0.1f;
 
-    for( const WorldTri& tri : worldTris )
+    const int64_t cMinX = int64_t( std::floor( rMinX * grid.invCellSize ) );
+    const int64_t cMinY = int64_t( std::floor( rMinY * grid.invCellSize ) );
+    const int64_t cMinZ = int64_t( std::floor( rMinZ * grid.invCellSize ) );
+    const int64_t cMaxX = int64_t( std::floor( rMaxX * grid.invCellSize ) );
+    const int64_t cMaxY = int64_t( std::floor( rMaxY * grid.invCellSize ) );
+    const int64_t cMaxZ = int64_t( std::floor( rMaxZ * grid.invCellSize ) );
+
+    for( int64_t cz = cMinZ; cz <= cMaxZ; cz++ )
     {
-        if( tri.bmax.data[ 0 ] < rMinX || tri.bmin.data[ 0 ] > rMaxX ||
-            tri.bmax.data[ 1 ] < rMinY || tri.bmin.data[ 1 ] > rMaxY ||
-            tri.bmax.data[ 2 ] < rMinZ || tri.bmin.data[ 2 ] > rMaxZ )
+        for( int64_t cy = cMinY; cy <= cMaxY; cy++ )
         {
-            continue;
-        }
-        float t = 0.0f;
-        if( RayIntersectsTri( origin, normal, tri, bestT, t ) )
-        {
-            bestT = t;
+            for( int64_t cx = cMinX; cx <= cMaxX; cx++ )
+            {
+                auto it = grid.cells.find( WorldTriGrid::CellKey( cx, cy, cz ) );
+                if( it == grid.cells.end() )
+                {
+                    continue;
+                }
+                for( uint32_t triIdx : it->second )
+                {
+                    const WorldTri& tri = grid.tris[ triIdx ];
+                    if( tri.bmax.data[ 0 ] < rMinX || tri.bmin.data[ 0 ] > rMaxX ||
+                        tri.bmax.data[ 1 ] < rMinY || tri.bmin.data[ 1 ] > rMaxY ||
+                        tri.bmax.data[ 2 ] < rMinZ || tri.bmin.data[ 2 ] > rMaxZ )
+                    {
+                        continue;
+                    }
+                    float t = 0.0f;
+                    if( RayIntersectsTri( origin, normal, tri, bestT, t ) )
+                    {
+                        bestT = t;
+                    }
+                }
+            }
         }
     }
     return bestT;
@@ -1875,13 +1994,16 @@ void RTGL1::GltfExporter::AddPrimitiveLights( const RgMeshInfo&          mesh,
     }
 }
 
-void RTGL1::GltfExporter::ResolveAttachedPrimitiveLights()
+void RTGL1::GltfExporter::ResolveAttachedPrimitiveLights( size_t preBspLightCount )
 {
     constexpr float goldSrcEngineLightScale   = 0.12f;
     constexpr float goldSrcAttachedLightScale = 0.55f;
+    constexpr float goldSrcSunLightScale      = 0.25f;
 
-    for( GenericLight& gl : sceneLights )
+    const size_t engineEnd = std::min( preBspLightCount, sceneLights.size() );
+    for( size_t i = 0; i < engineEnd; i++ )
     {
+        GenericLight& gl = sceneLights[ i ];
         if( auto* sph = std::get_if< RgSphericalLightUploadInfo >( &gl ) )
         {
             sph->intensity *= goldSrcEngineLightScale;
@@ -1890,6 +2012,10 @@ void RTGL1::GltfExporter::ResolveAttachedPrimitiveLights()
         {
             sp->intensity *= goldSrcEngineLightScale;
         }
+        else if( auto* dir = std::get_if< RgDirectionalLightUploadInfo >( &gl ) )
+        {
+            dir->intensity *= goldSrcSunLightScale;
+        }
     }
 
     if( attachedLightPrimitives.empty() )
@@ -1897,7 +2023,7 @@ void RTGL1::GltfExporter::ResolveAttachedPrimitiveLights()
         return;
     }
 
-    std::vector< WorldTri > worldTris;
+    std::vector< WorldTri > rawTris;
     for( const auto& [ meshNode, prims ] : scene )
     {
         for( const auto& prim : prims )
@@ -1923,10 +2049,12 @@ void RTGL1::GltfExporter::ResolveAttachedPrimitiveLights()
                     std::max( { wt.v[ 0 ].data[ 1 ], wt.v[ 1 ].data[ 1 ], wt.v[ 2 ].data[ 1 ] } ),
                     std::max( { wt.v[ 0 ].data[ 2 ], wt.v[ 1 ].data[ 2 ], wt.v[ 2 ].data[ 2 ] } ),
                 };
-                worldTris.push_back( wt );
+                rawTris.push_back( wt );
             }
         }
     }
+    WorldTriGrid worldTris;
+    worldTris.Build( std::move( rawTris ), 2.0f / oneGameUnitInMeters );
 
     float maxDesiredOffset     = 0.1f / oneGameUnitInMeters;
     float maxDesiredOmniOffset = 0.2f / oneGameUnitInMeters;
@@ -2255,29 +2383,24 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
         return;
     }
 
-    ResolveAttachedPrimitiveLights();
-
+    const size_t preBspLightCount = sceneLights.size();
     {
         auto bspLights = BspLightEstimator::EstimateLights(
             bspPath, mapName, scenesFolder, textureMeta, sceneLights, oneGameUnitInMeters );
         sceneLights.insert( sceneLights.end(), bspLights.begin(), bspLights.end() );
     }
 
-
-    const char* primExtrasExample  = nullptr; // "{ portalOutPosition\" : [0,0,0] }";
-    const char* sceneExtrasExample = nullptr; // "{ tonemapping_enable\" : 1 }";
+    ResolveAttachedPrimitiveLights( preBspLightCount );
 
 
     debug::Info( "Export start..." );
 
-
-    // lock pointers
     GltfBin fbin( gltfPath );
 
     if( !fbin.IsOpen() )
     {
         debug::Warning( "Can't export: failed to open file {}",
-                        std::filesystem::absolute( GetGltfBinPath( gltfPath ) ).string() );
+                        std::filesystem::absolute( GetGltfBinTmpPath( gltfPath ) ).string() );
         return;
     }
 
@@ -2286,11 +2409,51 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
         sceneMaterials, GetOriginalTexturesFolder( gltfPath ), textureManager );
     GltfLights lightStorage( sceneLights, storage.lightNodes );
 
+    struct MaterialKey
+    {
+        std::string      name;
+        RgFloat4D        color;
+        float            emissive;
+        float            metallic;
+        float            roughness;
+        cgltf_alpha_mode alphaMode;
+        bool             doubleSided;
 
-    // for each RgMesh
+        bool operator==( const MaterialKey& o ) const
+        {
+            return name == o.name && alphaMode == o.alphaMode && doubleSided == o.doubleSided &&
+                   std::abs( emissive - o.emissive ) < 1e-4f &&
+                   std::abs( metallic - o.metallic ) < 1e-4f &&
+                   std::abs( roughness - o.roughness ) < 1e-4f &&
+                   std::abs( color.data[ 0 ] - o.color.data[ 0 ] ) < 1e-4f &&
+                   std::abs( color.data[ 1 ] - o.color.data[ 1 ] ) < 1e-4f &&
+                   std::abs( color.data[ 2 ] - o.color.data[ 2 ] ) < 1e-4f &&
+                   std::abs( color.data[ 3 ] - o.color.data[ 3 ] ) < 1e-4f;
+        }
+    };
+    struct MaterialKeyHash
+    {
+        size_t operator()( const MaterialKey& k ) const noexcept
+        {
+            size_t h = 0;
+            HashCombine( h, k.name );
+            HashCombine( h, int( k.alphaMode ) );
+            HashCombine( h, k.doubleSided );
+            HashCombine( h, std::lround( k.emissive * 1000.0f ) );
+            HashCombine( h, std::lround( k.metallic * 1000.0f ) );
+            HashCombine( h, std::lround( k.roughness * 1000.0f ) );
+            return h;
+        }
+    };
+
+    std::unordered_map< MaterialKey, size_t, MaterialKeyHash > materialIndices;
+    std::vector< cgltf_material >                              uniqueMaterials;
+    std::vector< std::string >                                 uniqueMaterialNames;
+    std::vector< std::pair< cgltf_primitive*, size_t > >       primMaterialFixups;
+    primMaterialFixups.reserve( storage.allPrimitives.size() );
+
     for( GltfRoot& root : storage.roots )
     {
-        // for each RgMeshPrimitive
         for( size_t i = 0; i < root.source.size(); i++ )
         {
             const DeepCopyOfPrimitive& rgprim = *root.source[ i ];
@@ -2315,16 +2478,32 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
                 std::ranges::move( MakeVertexAttributes( accessorsDst ), vertAttrsDst.begin() );
             }
 
-            root.materials[ i ] = MakeMaterial( rgprim, textureStorage );
+            cgltf_material builtMat = MakeMaterial( rgprim, textureStorage );
+            MaterialKey    mkey{
+                .name        = std::string( rgprim.MaterialName() ),
+                .color       = rgprim.Color(),
+                .emissive    = builtMat.emissive_factor[ 0 ],
+                .metallic    = builtMat.pbr_metallic_roughness.metallic_factor,
+                .roughness   = builtMat.pbr_metallic_roughness.roughness_factor,
+                .alphaMode   = builtMat.alpha_mode,
+                .doubleSided = bool( builtMat.double_sided ),
+            };
+            auto [ it, inserted ] = materialIndices.emplace( mkey, uniqueMaterials.size() );
+            if( inserted )
+            {
+                uniqueMaterials.push_back( builtMat );
+                uniqueMaterialNames.push_back( mkey.name );
+            }
 
             root.primitives[ i ] = cgltf_primitive{
                 .type             = cgltf_primitive_type_triangles,
                 .indices          = GetIndicesAccessor( accessorsDst ),
-                .material         = &root.materials[ i ],
+                .material         = nullptr,
                 .attributes       = std::data( vertAttrsDst ),
                 .attributes_count = std::size( vertAttrsDst ),
                 .extras           = {},
             };
+            primMaterialFixups.emplace_back( &root.primitives[ i ], it->second );
         }
 
         *root.mesh = cgltf_mesh{
@@ -2336,7 +2515,7 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
 
         *root.thisNode = cgltf_node{
             .name                    = const_cast< char* >( root.name.c_str() ),
-            .parent                  = nullptr, /* later */
+            .parent                  = nullptr,
             .children                = nullptr,
             .children_count          = 0,
             .mesh                    = root.mesh,
@@ -2344,10 +2523,22 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
             .light                   = nullptr,
             .has_matrix              = true,
             .matrix                  = RG_TRANSFORM_TO_GLTF_MATRIX( root.transform ),
-            .extras                  = { .data = const_cast< char* >( primExtrasExample ) },
+            .extras                  = {},
             .has_mesh_gpu_instancing = false,
             .mesh_gpu_instancing     = {},
         };
+    }
+
+    for( size_t i = 0; i < uniqueMaterials.size(); i++ )
+    {
+        if( !uniqueMaterialNames[ i ].empty() )
+        {
+            uniqueMaterials[ i ].name = const_cast< char* >( uniqueMaterialNames[ i ].c_str() );
+        }
+    }
+    for( auto [ primPtr, matIdx ] : primMaterialFixups )
+    {
+        primPtr->material = &uniqueMaterials[ matIdx ];
     }
 
     // main root node
@@ -2371,10 +2562,9 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
         .name        = const_cast< char* >( "default" ),
         .nodes       = &storage.world,
         .nodes_count = 1,
-        .extras      = { .data = const_cast< char* >( sceneExtrasExample ) },
+        .extras      = {},
     };
 
-    // Note: const_cast, assuming that cgltf_write_file makes only read-only access
     cgltf_data data = {
         .asset =
             cgltf_asset{
@@ -2385,8 +2575,8 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
             },
         .meshes             = std::data( storage.allMeshes ),
         .meshes_count       = std::size( storage.allMeshes ),
-        .materials          = std::data( storage.allMaterials ),
-        .materials_count    = std::size( storage.allMaterials ),
+        .materials          = std::data( uniqueMaterials ),
+        .materials_count    = std::size( uniqueMaterials ),
         .accessors          = std::data( storage.allAccessors ),
         .accessors_count    = std::size( storage.allAccessors ),
         .buffer_views       = std::data( storage.allBufferViews ),
@@ -2422,6 +2612,13 @@ void RTGL1::GltfExporter::ExportToFiles( const std::filesystem::path& gltfPath,
     if( r != cgltf_result_success )
     {
         debug::Warning( "cgltf_write_file fail: {}", int( r ) );
+        return;
+    }
+
+    if( !fbin.Commit() )
+    {
+        debug::Warning( "Failed to finalize {}",
+                        std::filesystem::absolute( GetGltfBinPath( gltfPath ) ).string() );
         return;
     }
 

@@ -736,6 +736,7 @@ typedef struct RgDrawFrameIlluminationParams
     uint32_t        lightstyleValuesCount;
     const float*    pLightstyleValues;
     RgDenoiserMode  denoiserMode;
+    float           directionalLightIntensityMult;
 } RgDrawFrameIlluminationParams;
 
 typedef struct RgDrawFrameVolumetricParams

@@ -2,7 +2,11 @@
 
 #define DESC_SET_FRAMEBUFFERS 0
 #define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_LIGHT_SOURCES 2
 #include "ShaderCommonGLSLFunc.h"
+#include "Random.h"
+#include "BRDF.h"
+#include "Light.h"
 
 layout(local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X, local_size_y = COMPUTE_COMPOSE_GROUP_SIZE_Y, local_size_z = 1) in;
 
@@ -24,6 +28,123 @@ float getReblurNormHitDist(float hitDist, float viewZ, float roughness)
     float smc = (1.0 - exp2(-200.0 * roughness * roughness)) * sqrt(clamp(roughness, 0.0, 1.0));
     float f = (120.0 + viewZ * 0.1) * mix(20.0, 1.0, smc);
     return clamp(max(hitDist / max(f, 1e-4), 1e-4), 1e-4, 1.0);
+}
+
+void evalLightDemodLum(
+    const ShLightEncoded encoded,
+    const vec3 surfPos,
+    const vec3 surfNormal,
+    const vec3 toViewer,
+    float roughness,
+    const vec3 specColor,
+    out float outDiffLum,
+    out float outSpecLum)
+{
+    outDiffLum = 0.0;
+    outSpecLum = 0.0;
+
+    vec3 lightDir;
+    vec3 irr;
+    if (!getLightDirectionAndIrradiance(encoded, surfPos, surfNormal, lightDir, irr))
+    {
+        return;
+    }
+
+    const vec3 diff = irr * evalBRDFLambertian(1.0);
+    const vec3 spec = demodulateSpecular(irr * evalBRDFSmithGGX(surfNormal, toViewer, lightDir, roughness, specColor), specColor);
+
+    outDiffLum = max(0.0, getLuminance(diff));
+    outSpecLum = max(0.0, getLuminance(spec));
+}
+
+void computeHistoryConfidence(
+    const ivec2 cbp,
+    float curDiffLum,
+    float curSpecLum,
+    out float outDiffConf,
+    out float outSpecConf)
+{
+    outDiffConf = 1.0;
+    outSpecConf = 1.0;
+
+    if (globalUniform.frameId == 0 || (globalUniform.changedLightCountCur == 0 && globalUniform.changedLightCountPrev == 0))
+    {
+        return;
+    }
+
+    const float depthPrev = texelFetch(framebufDepthWorld_Prev_Sampler, cbp, 0).r;
+    const vec3 worldPosPrev = texelFetch(framebufSurfacePosition_Prev_Sampler, cbp, 0).xyz;
+    vec3 normalPrev = texelFetchNormal_Prev(cbp);
+
+    if (depthPrev <= 0.0 ||
+        depthPrev >= MAX_RAY_LENGTH * 0.99 ||
+        any(isnan(worldPosPrev)) ||
+        any(greaterThan(abs(worldPosPrev), vec3(MAX_RAY_LENGTH * 10.0))) ||
+        any(isnan(normalPrev)) ||
+        dot(normalPrev, normalPrev) < 1e-4)
+    {
+        return;
+    }
+
+    normalPrev = normalize(normalPrev);
+    const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
+    const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);
+    const vec3 specColorPrev = getSpecularColor(vec3(0.5), mrPrev.x);
+    const vec3 toViewerPrev = safeNormalize(globalUniform.cameraPositionPrev.xyz - worldPosPrev);
+
+    float diffDelta = 0.0;
+    float specDelta = 0.0;
+    float diffMax = 0.0;
+    float specMax = 0.0;
+
+    const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
+    for (uint i = 0; i < countCur; i++)
+    {
+        const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
+        const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
+
+        float dCur = 0.0;
+        float sCur = 0.0;
+        evalLightDemodLum(lightSources[curIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dCur, sCur);
+
+        float dPrev = 0.0;
+        float sPrev = 0.0;
+        if (prevIdx != UINT32_MAX)
+        {
+            evalLightDemodLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
+        }
+
+        diffDelta += abs(dCur - dPrev);
+        specDelta += abs(sCur - sPrev);
+        diffMax += max(dCur, dPrev);
+        specMax += max(sCur, sPrev);
+    }
+
+    const uint countPrev = min(globalUniform.changedLightCountPrev, MAX_CHANGED_LIGHTS_COUNT);
+    for (uint i = 0; i < countPrev; i++)
+    {
+        const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
+        if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
+        {
+            float dPrev = 0.0;
+            float sPrev = 0.0;
+            evalLightDemodLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
+
+            diffDelta += dPrev;
+            specDelta += sPrev;
+            diffMax += dPrev;
+            specMax += sPrev;
+        }
+    }
+
+    const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-6;
+    const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-6;
+
+    const float diffRel = diffDelta / diffDenom;
+    const float specRel = specDelta / specDenom;
+
+    outDiffConf = clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0);
+    outSpecConf = clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0);
 }
 
 void main()
@@ -76,8 +197,12 @@ void main()
     {
         specRadiance = vec3(0.0);
     }
-    diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(100.0));
-    specRadiance = clamp(specRadiance, vec3(0.0), vec3(100.0));
+    diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(256.0));
+    specRadiance = clamp(specRadiance, vec3(0.0), vec3(256.0));
+
+    float diffConf;
+    float specConf;
+    computeHistoryConfidence(cbp, max(0.0, getLuminance(max(directDiff, vec3(0.0)))), max(0.0, getLuminance(specRadiance)), diffConf, specConf);
 
     vec4 outDiffHitDist;
     vec4 outSpecHitDist;
@@ -100,4 +225,6 @@ void main()
     imageStore(framebufNrdSpecularHitDist, pix, outSpecHitDist);
     imageStore(framebufNrdNormalRoughness, pix, vec4(normal, roughness));
     imageStore(framebufNrdViewZ, pix, vec4(viewZ, 0.0, 0.0, 0.0));
+    imageStore(framebufNrdDiffConfidence, pix, vec4(diffConf, 0.0, 0.0, 0.0));
+    imageStore(framebufNrdSpecConfidence, pix, vec4(specConf, 0.0, 0.0, 0.0));
 }

@@ -411,6 +411,7 @@ CONST = {
 
     "LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET"  : 0,
     "LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET"     : 1,
+    "MAX_CHANGED_LIGHTS_COUNT"              : 32,
 
     "LIGHT_INDEX_NONE"                      : ((1 << 15) - 1),
 
@@ -436,6 +437,7 @@ CONST = {
     "VOLUME_ENABLE_NONE"                    : 0,
     "VOLUME_ENABLE_SIMPLE"                  : 1,
     "VOLUME_ENABLE_VOLUMETRIC"              : 2,
+    "MAX_LIGHTSTYLES"                       : 64,
 }
 
 CONST_GLSL_ONLY = {
@@ -600,6 +602,13 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_FLOAT32,      1,      "volumeFallbackSrcExists",          1),
     (TYPE_FLOAT32,      1,      "volumeLightMult",                  1),
 
+    (TYPE_UINT32,       1,      "changedLightCountCur",             1),
+    (TYPE_UINT32,       1,      "changedLightCountPrev",            1),
+    (TYPE_UINT32,       1,      "_changedLightsPad0",               1),
+    (TYPE_UINT32,       1,      "_changedLightsPad1",               1),
+    (TYPE_UINT32,       4,      "changedLightIndicesCur",           CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
+    (TYPE_UINT32,       4,      "changedLightIndicesPrev",          CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
+
     #(TYPE_FLOAT32,      1,      "_pad0",                            1),
     #(TYPE_FLOAT32,      1,      "_pad1",                            1),
     #(TYPE_FLOAT32,      1,      "_pad2",                            1),
@@ -611,6 +620,7 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_INT32,        4,      "instanceGeomCount",            align4(CONST["MAX_TOP_LEVEL_INSTANCE_COUNT"]) // 4),
     (TYPE_FLOAT32,     44,      "viewProjCubemap",              6),
     (TYPE_FLOAT32,     44,      "skyCubemapRotationTransform",  1),
+    (TYPE_FLOAT32,      4,      "lightstyleValues",             CONST["MAX_LIGHTSTYLES"] // 4),
 ]
 
 GEOM_INSTANCE_STRUCT = [
@@ -649,7 +659,7 @@ GEOM_INSTANCE_STRUCT = [
     (TYPE_UINT32,       1,      "waterColorPacked",     1),
     (TYPE_FLOAT32,      1,      "waterDensity",         1),
     (TYPE_FLOAT32,      1,      "waterReflectivity",    1),
-    (TYPE_UINT32,       1,      "_unused6",             1),
+    (TYPE_INT32,        1,      "lightstyle",           1),
 
     (TYPE_UINT32,       1,      "_unused7",             1),
     (TYPE_UINT32,       1,      "_unused8",             1),
@@ -849,6 +859,8 @@ FRAMEBUFFERS = {
     "NrdViewZ"                          : (TYPE_FLOAT32,    COMPONENT_R,    0),
     "NrdOutDiffuse"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdOutSpecular"                    : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdDiffConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
+    "NrdSpecConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
 }
 
 

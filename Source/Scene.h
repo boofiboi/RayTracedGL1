@@ -97,8 +97,12 @@ public:
     std::optional< uint64_t > TryGetVolumetricLight(
         const RgDrawFrameIlluminationParams& params ) const;
 
+    bool                         HasPendingBspLightEstimate() const;
+    std::vector< GenericLight >  TakePendingExistingLights();
+    void                         SetEstimatedBspLights( std::vector< GenericLight >&& lights );
+
 private:
-    bool StaticMeshExists( const RgMeshInfo& mesh ) const;
+    bool StaticMeshExists( const RgMeshInfo& mesh, const RgMeshPrimitiveInfo& primitive ) const;
     bool StaticLightExists( const GenericLightPtr& light ) const;
 
     bool InsertPrimitiveInfo( uint64_t                   uniqueID,
@@ -117,7 +121,11 @@ private:
     rgl::unordered_set< uint64_t >    dynamicUniqueIDs;
     rgl::unordered_set< uint64_t >    staticUniqueIDs;
     rgl::unordered_set< std::string > staticMeshNames;
+    rgl::unordered_set< std::string > staticMeshPrimitiveKeys;
     std::vector< GenericLight >       staticLights;
+    std::vector< GenericLight >       estimatedBspLights;
+    std::vector< GenericLight >       pendingExistingLights;
+    bool                              pendingBspLightEstimate{ false };
 
     StaticGeometryToken  makingStatic{};
     DynamicGeometryToken makingDynamic{};
@@ -149,6 +157,7 @@ public:
                            TextureManager&              textureManager,
                            TextureMetaManager&          textureMetaManager );
     void TryExport( TextureManager& textureManager, const TextureMetaManager& textureMetaManager );
+    void ResolvePendingBspLights( Scene& scene, const TextureMetaManager& textureMeta );
 
     void RequestReimport();
     void OnFileChanged( FileType type, const std::filesystem::path& filepath ) override;

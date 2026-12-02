@@ -441,6 +441,7 @@ RgTransform Utils::MakeTransform( const RgFloat3D& position, const RgFloat3D& fo
 
     RgFloat3D right{};
     Cross( up.data, forw.data, right.data );
+    TryNormalize( right.data );
 
     Cross( forw.data, right.data, up.data );
 

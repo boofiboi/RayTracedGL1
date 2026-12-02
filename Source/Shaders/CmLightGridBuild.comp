@@ -80,7 +80,7 @@ void main()
 #if LIGHT_GRID_TEMPORAL
     Reservoir temporal = loadLightSample_Prev(arrayIndex);
     // renormalize to prevent precision problems
-    normalizeReservoir(temporal, regularReservoir.M * 20);
+    normalizeReservoir(temporal, regularReservoir.M * 2);
 
     float temporalTargetPdf_curSurf = 0.0;
     if (temporal.selected != LIGHT_INDEX_NONE)

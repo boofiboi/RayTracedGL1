@@ -468,7 +468,8 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         queues->GetIndexGraphics(),
         framebuffers,
         *shaderManager,
-        *uniform );
+        *uniform,
+        *lightManager );
 
     framebuffers->Subscribe( denoiser );
 

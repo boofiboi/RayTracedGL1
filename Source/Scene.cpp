@@ -20,6 +20,7 @@
 
 #include "Scene.h"
 
+#include "BspLightEstimator.h"
 #include "CmdLabel.h"
 #include "GeomInfoManager.h"
 #include "GltfImporter.h"
@@ -121,7 +122,7 @@ RTGL1::UploadResult RTGL1::Scene::UploadPrimitive( uint32_t                   fr
                 // if dynamic-exportable was already uploaded
                 // (i.e. found a matching mesh inside a static scene)
                 // otherwise, continue as dynamic
-                if( StaticMeshExists( mesh ) )
+                if( StaticMeshExists( mesh, primitive ) )
                 {
                     return UploadResult::ExportableStatic;
                 }
@@ -180,11 +181,14 @@ RTGL1::UploadResult RTGL1::Scene::UploadLight( uint32_t               frameIndex
 
     std::visit(
         [ & ]( auto&& specific ) {
-            // adding static to light manager is done separately in SubmitStaticLights
             if( !isStatic )
             {
                 assert( lightManager );
                 lightManager->Add( frameIndex, *specific );
+                if( pendingBspLightEstimate )
+                {
+                    pendingExistingLights.push_back( *specific );
+                }
             }
         },
         light );
@@ -198,30 +202,32 @@ void RTGL1::Scene::SubmitStaticLights( uint32_t          frameIndex,
                                        bool              isUnderwater,
                                        RgColor4DPacked32 underwaterColor ) const
 {
-    for( const GenericLight& l : staticLights )
-    {
-        std::visit(
-            [ & ]< typename T >( const T& specific ) {
-
-                // SHIPPING HACK - BEGIN: tint sun if underwater
-                if constexpr( std::is_same_v< RgDirectionalLightUploadInfo, T > )
-                {
-                    if( isUnderwater )
+    auto submitList = [ & ]( const std::vector< GenericLight >& lights ) {
+        for( const GenericLight& l : lights )
+        {
+            std::visit(
+                [ & ]< typename T >( const T& specific ) {
+                    if constexpr( std::is_same_v< RgDirectionalLightUploadInfo, T > )
                     {
-                        RgDirectionalLightUploadInfo tinted = specific;
+                        if( isUnderwater )
+                        {
+                            RgDirectionalLightUploadInfo tinted = specific;
 
-                        tinted.color = underwaterColor;
+                            tinted.color = underwaterColor;
 
-                        lightManager.Add( frameIndex, tinted );
-                        return;
+                            lightManager.Add( frameIndex, tinted );
+                            return;
+                        }
                     }
-                }
-                // SHIPPING HACK - END
 
-                lightManager.Add( frameIndex, specific );
-            },
-            l );
-    }
+                    lightManager.Add( frameIndex, specific );
+                },
+                l );
+        }
+    };
+
+    submitList( staticLights );
+    submitList( estimatedBspLights );
 }
 
 bool RTGL1::Scene::InsertPrimitiveInfo( uint64_t                   uniqueID,
@@ -235,6 +241,15 @@ bool RTGL1::Scene::InsertPrimitiveInfo( uint64_t                   uniqueID,
         if( !Utils::IsCstrEmpty( mesh.pMeshName ) )
         {
             staticMeshNames.emplace( mesh.pMeshName );
+            if( !Utils::IsCstrEmpty( primitive.pTextureName ) )
+            {
+                std::string key;
+                key.reserve( std::strlen( mesh.pMeshName ) + 1 + std::strlen( primitive.pTextureName ) );
+                key.append( mesh.pMeshName );
+                key.push_back( '\0' );
+                key.append( primitive.pTextureName );
+                staticMeshPrimitiveKeys.emplace( std::move( key ) );
+            }
         }
 
         if( !dynamicUniqueIDs.contains( uniqueID ) )
@@ -312,7 +327,11 @@ void RTGL1::Scene::NewScene( VkCommandBuffer           cmd,
 {
     staticUniqueIDs.clear();
     staticMeshNames.clear();
+    staticMeshPrimitiveKeys.clear();
     staticLights.clear();
+    estimatedBspLights.clear();
+    pendingExistingLights.clear();
+    pendingBspLightEstimate = !staticScene;
 
     textureManager.FreeAllImportedMaterials( frameIndex );
 
@@ -366,16 +385,47 @@ std::optional< uint64_t > RTGL1::Scene::TryGetVolumetricLight(
     return std::nullopt;
 }
 
-bool RTGL1::Scene::StaticMeshExists( const RgMeshInfo& mesh ) const
+bool RTGL1::Scene::StaticMeshExists( const RgMeshInfo&          mesh,
+                                     const RgMeshPrimitiveInfo& primitive ) const
 {
     if( Utils::IsCstrEmpty( mesh.pMeshName ) )
     {
         return false;
     }
 
-    // TODO: actually, need to consider RgMeshInfo::uniqueObjectID,
-    // as there might be different instances of the same mesh
+    if( !Utils::IsCstrEmpty( primitive.pTextureName ) )
+    {
+        std::string key;
+        key.reserve( std::strlen( mesh.pMeshName ) + 1 + std::strlen( primitive.pTextureName ) );
+        key.append( mesh.pMeshName );
+        key.push_back( '\0' );
+        key.append( primitive.pTextureName );
+        return staticMeshPrimitiveKeys.contains( key );
+    }
+
     return staticMeshNames.contains( std::string( mesh.pMeshName ) );
+}
+
+bool RTGL1::Scene::HasPendingBspLightEstimate() const
+{
+    return pendingBspLightEstimate;
+}
+
+std::vector< RTGL1::GenericLight > RTGL1::Scene::TakePendingExistingLights()
+{
+    pendingBspLightEstimate = false;
+    return std::move( pendingExistingLights );
+}
+
+void RTGL1::Scene::SetEstimatedBspLights( std::vector< GenericLight >&& lights )
+{
+    estimatedBspLights = std::move( lights );
+    for( size_t i = 0; i < estimatedBspLights.size(); i++ )
+    {
+        const uint64_t id = 0x9000000000000000ULL + uint64_t( i );
+        std::visit( [ id ]( auto& specific ) { specific.uniqueID = id; },
+                    estimatedBspLights[ i ] );
+    }
 }
 
 bool RTGL1::Scene::StaticLightExists( const GenericLightPtr& light ) const
@@ -469,6 +519,29 @@ void RTGL1::SceneImportExport::TryExport( TextureManager&           textureManag
         exporter.reset();
         exportOnlyTextures = false;
     }
+}
+
+void RTGL1::SceneImportExport::ResolvePendingBspLights( Scene&                    scene,
+                                                        const TextureMetaManager& textureMeta )
+{
+    if( !scene.HasPendingBspLightEstimate() )
+    {
+        return;
+    }
+
+    auto existing = scene.TakePendingExistingLights();
+    if( currentMapFilePath.empty() && currentMap.empty() )
+    {
+        return;
+    }
+
+    auto bspLights = BspLightEstimator::EstimateLights( currentMapFilePath,
+                                                        GetImportMapName(),
+                                                        scenesFolder,
+                                                        textureMeta,
+                                                        existing,
+                                                        GetWorldScale() );
+    scene.SetEstimatedBspLights( std::move( bspLights ) );
 }
 
 void RTGL1::SceneImportExport::RequestReimport()

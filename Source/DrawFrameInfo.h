@@ -67,6 +67,7 @@ namespace detail
             .lightstyleValuesCount                       = 0,
             .pLightstyleValues                           = nullptr,
             .denoiserMode                                = RG_DENOISER_MODE_REBLUR,
+            .directionalLightIntensityMult               = 1.0f,
         };
     };
 

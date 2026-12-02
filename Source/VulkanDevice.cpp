@@ -541,6 +541,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
 
 
     sceneImportExport->TryExport( *textureManager, *textureMetaManager );
+    sceneImportExport->ResolvePendingBspLights( *scene, *textureMetaManager );
 
 
     bool mipLodBiasUpdated =
@@ -553,6 +554,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
 
     lightManager->SetLightstyles( AccessParams< RgDrawFrameIlluminationParams >( drawInfo ) );
     lightManager->SubmitForFrame( cmd, frameIndex );
+    lightManager->FillChangedLights( uniform->GetData(), frameIndex );
 
     // submit geometry and upload uniform after getting data from a scene
     scene->SubmitForFrame( cmd,
@@ -632,7 +634,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         bool resetHistory =
             AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo ).resetUpscalerHistory ||
             forceHistoryReset;
-        denoiser->Denoise( cmd, frameIndex, uniform, jitter, resetHistory );
+        denoiser->Denoise( cmd, frameIndex, uniform, *lightManager, jitter, resetHistory );
         volumetric->ProcessScattering(
             cmd, frameIndex, *uniform, *blueNoise, *framebuffers, volumetricMaxHistoryLen );
         tonemapping->CalculateExposure( cmd, frameIndex, uniform );

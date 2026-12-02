@@ -316,8 +316,14 @@ void main()
         }
 
         ReservoirIndirect temporal = restirIndirect_LoadReservoir_Prev( pp );
+        if( isChangedLightsDeltaSignificant( temporal.selected.position,
+                                             temporal.selected.normal,
+                                             getLuminance( temporal.selected.radiance ) ) )
+        {
+            continue;
+        }
         // renormalize to prevent precision problems
-        normalizeReservoirIndirect( temporal, 20 );
+        normalizeReservoirIndirect( temporal, 2 );
 
         float rnd = rnd16( seed, salt++ );
         updateCombinedReservoirIndirect( combined, temporal, rnd );

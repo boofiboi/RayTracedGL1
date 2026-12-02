@@ -4,6 +4,7 @@
 #include <cstring>
 #include "Generated/ShaderCommonC.h"
 #include "CmdLabel.h"
+#include "LightManager.h"
 #include "Utils.h"
 
 #ifdef RG_USE_NVIDIA_NRD
@@ -16,7 +17,8 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
                            uint32_t _graphicsQueueFamilyIndex,
                            std::shared_ptr< Framebuffers > _framebuffers,
                            const ShaderManager& _shaderManager,
-                           const GlobalUniform& _uniform )
+                           const GlobalUniform& _uniform,
+                           const LightManager& _lightManager )
     : instance( _instance )
     , device( _device )
     , physDevice( _physDevice )
@@ -36,25 +38,30 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
 #endif
 {
 #ifdef RG_USE_NVIDIA_NRD
-    reblurSettings.maxAccumulatedFrameNum = 30;
-    reblurSettings.maxFastAccumulatedFrameNum = 6;
+    reblurSettings.maxAccumulatedFrameNum = 12;
+    reblurSettings.maxFastAccumulatedFrameNum = 3;
+    reblurSettings.maxStabilizedFrameNum = 0;
+    reblurSettings.historyFixFrameNum = 0;
     reblurSettings.diffusePrepassBlurRadius = 30.0f;
     reblurSettings.specularPrepassBlurRadius = 50.0f;
-    reblurSettings.antilagSettings.luminanceSigmaScale = 2.0f;
-    reblurSettings.antilagSettings.luminanceSensitivity = 3.0f;
+    reblurSettings.antilagSettings.luminanceSigmaScale = 0.5f;
+    reblurSettings.antilagSettings.luminanceSensitivity = 0.1f;
     reblurSettings.fastHistoryClampingSigmaScale = 2.0f;
-    reblurSettings.fireflySuppressorMinRelativeScale = 1.5f;
-    reblurSettings.enableAntiFirefly = true;
+    reblurSettings.enableAntiFirefly = false;
     reblurSettings.hitDistanceParameters.A = 3.0f / 0.025f;
     reblurSettings.hitDistanceParameters.B = 0.1f;
     reblurSettings.hitDistanceParameters.C = 20.0f;
 
     relaxSettings.diffusePrepassBlurRadius = 30.0f;
     relaxSettings.specularPrepassBlurRadius = 50.0f;
-    relaxSettings.diffuseMaxAccumulatedFrameNum = 30;
-    relaxSettings.specularMaxAccumulatedFrameNum = 45;
-    relaxSettings.diffuseMaxFastAccumulatedFrameNum = 6;
-    relaxSettings.specularMaxFastAccumulatedFrameNum = 6;
+    relaxSettings.diffuseMaxAccumulatedFrameNum = 12;
+    relaxSettings.specularMaxAccumulatedFrameNum = 18;
+    relaxSettings.diffuseMaxFastAccumulatedFrameNum = 3;
+    relaxSettings.specularMaxFastAccumulatedFrameNum = 3;
+    relaxSettings.historyFixFrameNum = 2;
+    relaxSettings.fastHistoryClampingSigmaScale = 1.2f;
+    relaxSettings.confidenceDrivenRelaxationMultiplier = 0.5f;
+    relaxSettings.confidenceDrivenLuminanceEdgeStoppingRelaxation = 0.5f;
     relaxSettings.atrousIterationNum = 5;
     relaxSettings.specularLobeAngleSlack = 0.35f;
     relaxSettings.roughnessEdgeStoppingRelaxation = 1.0f;
@@ -62,12 +69,14 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     relaxSettings.luminanceEdgeStoppingRelaxation = 0.5f;
     relaxSettings.antilagSettings.accelerationAmount = 0.8f;
     relaxSettings.antilagSettings.spatialSigmaScale = 2.0f;
+    relaxSettings.antilagSettings.temporalSigmaScale = 0.35f;
     relaxSettings.antilagSettings.resetAmount = 0.8f;
 #endif
 
     VkDescriptorSetLayout setLayouts[] = {
         framebuffers->GetDescSetLayout(),
         _uniform.GetDescSetLayout(),
+        _lightManager.GetDescSetLayout(),
     };
 
     CreatePipelineLayout( setLayouts, static_cast< uint32_t >( std::size( setLayouts ) ) );
@@ -204,6 +213,7 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
 void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
                                uint32_t frameIndex,
                                const std::shared_ptr< const GlobalUniform >& uniform,
+                               const LightManager& lightManager,
                                RgFloat2D jitter,
                                bool resetAccumulation )
 {
@@ -231,8 +241,13 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         FI inBarriers[] = {
             FI::FB_IMAGE_INDEX_IS_SKY,
             FI::FB_IMAGE_INDEX_SURFACE_POSITION,
+            FI::FB_IMAGE_INDEX_SURFACE_POSITION_PREV,
             FI::FB_IMAGE_INDEX_NORMAL,
+            FI::FB_IMAGE_INDEX_NORMAL_PREV,
             FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS,
+            FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS_PREV,
+            FI::FB_IMAGE_INDEX_DEPTH_WORLD,
+            FI::FB_IMAGE_INDEX_DEPTH_WORLD_PREV,
             FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
             FI::FB_IMAGE_INDEX_UNFILTERED_DIRECT,
             FI::FB_IMAGE_INDEX_UNFILTERED_INDIR,
@@ -241,12 +256,15 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
+            FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE,
+            FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE,
         };
         framebuffers->BarrierMultiple( cmd, frameIndex, inBarriers );
 
         VkDescriptorSet sets[] = {
             framebuffers->GetDescSet( frameIndex ),
             uniform->GetDescSet( frameIndex ),
+            lightManager.GetDescSet( frameIndex ),
         };
 
         vkCmdBindDescriptorSets( cmd,
@@ -280,6 +298,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
+            FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE,
+            FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE,
             FI::FB_IMAGE_INDEX_MOTION_DLSS,
             FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR,
@@ -318,7 +338,9 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         commonSettings.motionVectorScale[ 2 ] = 1.0f;
         commonSettings.isMotionVectorInWorldSpace = false;
 
+        commonSettings.timeDeltaBetweenFrames = std::max( uniform->GetData()->timeDelta * 1000.0f, 0.0f );
         commonSettings.frameIndex = uniform->GetData()->frameId;
+        commonSettings.isHistoryConfidenceAvailable = true;
         commonSettings.accumulationMode =
             resetAccumulation ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE;
 
@@ -351,6 +373,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         setupResource( nrd::ResourceType::IN_NORMAL_ROUGHNESS, FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS );
         setupResource( nrd::ResourceType::IN_VIEWZ, FI::FB_IMAGE_INDEX_NRD_VIEW_Z );
         setupResource( nrd::ResourceType::IN_MV, FI::FB_IMAGE_INDEX_MOTION_DLSS );
+        setupResource( nrd::ResourceType::IN_DIFF_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE );
+        setupResource( nrd::ResourceType::IN_SPEC_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE );
         setupResource( nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE );
         setupResource( nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR );
 
@@ -385,6 +409,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         VkDescriptorSet sets[] = {
             framebuffers->GetDescSet( frameIndex ),
             uniform->GetDescSet( frameIndex ),
+            lightManager.GetDescSet( frameIndex ),
         };
 
         vkCmdBindDescriptorSets( cmd,

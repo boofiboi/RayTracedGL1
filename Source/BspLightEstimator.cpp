@@ -835,8 +835,11 @@ bool LoadBspFromFile( const std::filesystem::path& bspPath, BspData& out )
             float yaw   = 0.0f;
             if( hasAngles )
             {
-                pitch = -angles[ 0 ];
-                yaw   = angles[ 1 ];
+                if( std::abs( angles[ 0 ] ) > 1e-3f )
+                {
+                    pitch = -angles[ 0 ];
+                }
+                yaw = angles[ 1 ];
             }
             if( hasAngle )
             {
@@ -853,14 +856,20 @@ bool LoadBspFromFile( const std::filesystem::path& bspPath, BspData& out )
             {
                 pitch = pitchVal;
             }
+            pitch = std::fmod( pitch, 360.0f );
+            if( pitch > 180.0f )
+            {
+                pitch -= 360.0f;
+            }
+            else if( pitch < -180.0f )
+            {
+                pitch += 360.0f;
+            }
             if( pitch > 0.0f )
             {
                 pitch = -pitch;
             }
-            if( pitch > -5.0f )
-            {
-                pitch = -5.0f;
-            }
+            pitch = std::clamp( pitch, -90.0f, -5.0f );
 
             float r = std::pow( std::clamp( rgb[ 0 ] / 255.0f, 0.0f, 1.0f ), 2.2f );
             float g = std::pow( std::clamp( rgb[ 1 ] / 255.0f, 0.0f, 1.0f ), 2.2f );
@@ -887,7 +896,7 @@ bool LoadBspFromFile( const std::filesystem::path& bspPath, BspData& out )
                     .isExportable           = true,
                     .extra                  = {},
                     .color                  = Utils::PackColorFromFloat( r, g, b, 1.0f ),
-                    .intensity              = sunIntensity * 7000.0f,
+                    .intensity              = sunIntensity * 1750.0f,
                     .direction              = ToRg( dir ),
                     .angularDiameterDegrees = 0.5f,
                 };
@@ -1369,17 +1378,43 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
         return estimated;
     }
 
-    if( bsp.hasAuthoredBspLights )
-    {
-        return estimated;
-    }
-
     int firstWorldFace = 0;
     int numWorldFaces  = int( bsp.faces.size() );
     if( !bsp.models.empty() )
     {
         firstWorldFace = std::max( 0, bsp.models[ 0 ].firstface );
         numWorldFaces  = std::min( int( bsp.faces.size() ) - firstWorldFace, bsp.models[ 0 ].numfaces );
+    }
+
+    if( bsp.hasAuthoredBspLights )
+    {
+        bool hasExistingDirectional = false;
+        for( const GenericLight& gl : existingLights )
+        {
+            if( std::holds_alternative< RgDirectionalLightUploadInfo >( gl ) )
+            {
+                hasExistingDirectional = true;
+                break;
+            }
+        }
+        if( !hasExistingDirectional && bsp.bspSunLight.has_value() )
+        {
+            for( int fIdx = firstWorldFace; fIdx < firstWorldFace + numWorldFaces; fIdx++ )
+            {
+                const BspFaceUnified& face = bsp.faces[ fIdx ];
+                if( face.texinfo < 0 || size_t( face.texinfo ) >= bsp.texinfos.size() )
+                {
+                    continue;
+                }
+                int32_t mt = bsp.texinfos[ face.texinfo ].miptex;
+                if( mt >= 0 && size_t( mt ) < bsp.textureNames.size() &&
+                    ToLowerAscii( bsp.textureNames[ mt ] ).starts_with( "sky" ) )
+                {
+                    estimated.push_back( *bsp.bspSunLight );
+                    break;
+                }
+            }
+        }
     }
 
     std::vector< LuxelSample > samples;
@@ -1664,6 +1699,281 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
         }
     }
 
+    if( bsp.hasAuthoredBspLights )
+    {
+        const float minSep     = 2.0f / oneGameUnitInMeters;
+        const float faceDedup  = 1.25f / oneGameUnitInMeters;
+        constexpr float searchRadius = 220.0f;
+
+        struct EmissiveFaceCand
+        {
+            Vec3 pos;
+            Vec3 normal;
+        };
+        std::vector< EmissiveFaceCand > emissiveCands;
+
+        for( int fIdx = firstWorldFace; fIdx < firstWorldFace + numWorldFaces; fIdx++ )
+        {
+            const BspFaceUnified& face = bsp.faces[ fIdx ];
+            if( face.numedges < 3 || face.texinfo < 0 ||
+                size_t( face.texinfo ) >= bsp.texinfos.size() || face.planenum < 0 ||
+                size_t( face.planenum ) >= bsp.planes.size() )
+            {
+                continue;
+            }
+
+            const BspTexInfo& ti = bsp.texinfos[ face.texinfo ];
+            if( ti.miptex < 0 || size_t( ti.miptex ) >= bsp.textureNames.size() )
+            {
+                continue;
+            }
+
+            const std::string& texName = bsp.textureNames[ ti.miptex ];
+            const std::string  lower   = ToLowerAscii( texName );
+            if( lower.empty() || lower == "clip" || lower == "aaatrigger" || lower == "hint" ||
+                lower == "skip" || lower == "null" || lower.starts_with( "!" ) ||
+                lower.starts_with( "*" ) )
+            {
+                continue;
+            }
+
+            bool isSky = false;
+            if( !IsTextureEmissiveOrSky( texName, textureMeta, isSky ) || isSky )
+            {
+                continue;
+            }
+
+            Vec3 center{ 0.0f, 0.0f, 0.0f };
+            int  vCount = 0;
+            for( int e = 0; e < face.numedges; e++ )
+            {
+                int seIdx = face.firstedge + e;
+                if( seIdx < 0 || size_t( seIdx ) >= bsp.surfedges.size() )
+                {
+                    vCount = 0;
+                    break;
+                }
+                int32_t  edgeRef = bsp.surfedges[ seIdx ];
+                uint32_t vIdx    = 0;
+                if( edgeRef >= 0 )
+                {
+                    if( size_t( edgeRef ) >= bsp.edges.size() )
+                    {
+                        vCount = 0;
+                        break;
+                    }
+                    vIdx = bsp.edges[ edgeRef ].v[ 0 ];
+                }
+                else
+                {
+                    if( size_t( -edgeRef ) >= bsp.edges.size() )
+                    {
+                        vCount = 0;
+                        break;
+                    }
+                    vIdx = bsp.edges[ -edgeRef ].v[ 1 ];
+                }
+                if( size_t( vIdx ) >= bsp.vertices.size() )
+                {
+                    vCount = 0;
+                    break;
+                }
+                center = center + bsp.vertices[ vIdx ];
+                vCount++;
+            }
+            if( vCount < 3 )
+            {
+                continue;
+            }
+            center = center * ( 1.0f / float( vCount ) );
+
+            const BspPlane& pl = bsp.planes[ face.planenum ];
+            Vec3            planeN{ pl.normal[ 0 ], pl.normal[ 1 ], pl.normal[ 2 ] };
+            Vec3            faceN = face.side ? -planeN : planeN;
+
+            bool nearPrev = false;
+            for( const EmissiveFaceCand& prev : emissiveCands )
+            {
+                if( LengthSq( prev.pos - center ) < faceDedup * faceDedup )
+                {
+                    nearPrev = true;
+                    break;
+                }
+            }
+            if( !nearPrev )
+            {
+                emissiveCands.push_back( { center, faceN } );
+            }
+        }
+
+        for( const EmissiveFaceCand& cand : emissiveCands )
+        {
+            Vec3 probePos = cand.pos + cand.normal * 8.0f;
+            if( bsp.PointContents( probePos ) == CONTENTS_SOLID )
+            {
+                probePos = cand.pos + cand.normal * 3.0f;
+                if( bsp.PointContents( probePos ) == CONTENTS_SOLID )
+                {
+                    continue;
+                }
+            }
+
+            auto isNear = [ &probePos, minSep ]( const GenericLight& gl ) {
+                if( auto* sph = std::get_if< RgSphericalLightUploadInfo >( &gl ) )
+                {
+                    return LengthSq( FromRg( sph->position ) - probePos ) < minSep * minSep;
+                }
+                if( auto* sp = std::get_if< RgSpotLightUploadInfo >( &gl ) )
+                {
+                    return LengthSq( FromRg( sp->position ) - probePos ) < minSep * minSep;
+                }
+                return false;
+            };
+            bool duplicate = false;
+            for( const GenericLight& gl : existingLights )
+            {
+                if( isNear( gl ) )
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if( !duplicate )
+            {
+                for( const GenericLight& gl : estimated )
+                {
+                    if( isNear( gl ) )
+                    {
+                        duplicate = true;
+                        break;
+                    }
+                }
+            }
+            if( duplicate )
+            {
+                continue;
+            }
+
+            std::vector< int > nearbyIndices;
+            for( size_t i = 0; i < samples.size(); i++ )
+            {
+                const LuxelSample& s = samples[ i ];
+                if( s.style != 0 || MaxComp( s.resRgb ) <= 0.02f )
+                {
+                    continue;
+                }
+                Vec3 d = s.pos - cand.pos;
+                if( Dot( d, cand.normal ) <= 0.0f )
+                {
+                    continue;
+                }
+                if( LengthSq( d ) <= searchRadius * searchRadius )
+                {
+                    nearbyIndices.push_back( int( i ) );
+                }
+            }
+            if( nearbyIndices.size() < 3 )
+            {
+                continue;
+            }
+
+            FitEval bestFit = EvaluatePointCandidate( bsp, probePos, samples, nearbyIndices );
+            if( bestFit.supportCount < 3 )
+            {
+                continue;
+            }
+
+            SpotEval spotFit =
+                EvaluateSpotUpgrade( bsp, probePos, bestFit, samples, nearbyIndices );
+
+            Vec3  chosenFlux = spotFit.useSpot ? spotFit.flux : bestFit.flux;
+            float maxC       = MaxComp( chosenFlux );
+            if( maxC <= 1.0f )
+            {
+                continue;
+            }
+
+            float metricLumens = MetricLumensFromBspFlux( maxC, oneGameUnitInMeters );
+            float maxMetricLumens = Utils::IntensityFromNonMetric( 350.0f, oneGameUnitInMeters );
+            metricLumens = std::min( metricLumens, maxMetricLumens );
+            if( metricLumens < Utils::IntensityFromNonMetric( 8.0f, oneGameUnitInMeters ) )
+            {
+                continue;
+            }
+
+            Vec3              normC       = chosenFlux / maxC;
+            RgColor4DPacked32 packedColor = Utils::PackColorFromFloat( normC.x, normC.y, normC.z, 1.0f );
+            float             exportLumens = std::clamp(
+                metricLumens * 0.55f,
+                Utils::IntensityFromNonMetric( 10.0f, oneGameUnitInMeters ),
+                Utils::IntensityFromNonMetric( 250.0f, oneGameUnitInMeters ) );
+
+            if( spotFit.useSpot )
+            {
+                estimated.push_back( RgSpotLightUploadInfo{
+                    .uniqueID     = 0,
+                    .isExportable = true,
+                    .extra        = {},
+                    .color        = packedColor,
+                    .intensity    = exportLumens,
+                    .position     = ToRg( probePos ),
+                    .direction    = ToRg( spotFit.direction ),
+                    .radius       = 0.05f / oneGameUnitInMeters,
+                    .angleOuter   = spotFit.angleOuterRad,
+                    .angleInner   = spotFit.angleInnerRad,
+                } );
+            }
+            else
+            {
+                estimated.push_back( RgSphericalLightUploadInfo{
+                    .uniqueID     = 0,
+                    .isExportable = true,
+                    .extra        = {},
+                    .color        = packedColor,
+                    .intensity    = exportLumens,
+                    .position     = ToRg( probePos ),
+                    .radius       = 0.05f / oneGameUnitInMeters,
+                } );
+            }
+
+            float cosInner = std::cos( spotFit.angleInnerRad );
+            float cosOuter = std::cos( spotFit.angleOuterRad );
+            for( int idx : nearbyIndices )
+            {
+                LuxelSample& s = samples[ idx ];
+                float        g = AttenuationKernel( probePos, s.pos, s.normal );
+                if( g <= 0.0f )
+                {
+                    continue;
+                }
+                if( spotFit.useSpot )
+                {
+                    g *= SpotFalloff(
+                        spotFit.direction, Normalize( s.pos - probePos ), cosInner, cosOuter );
+                    if( g <= 0.0f )
+                    {
+                        continue;
+                    }
+                }
+                if( !bsp.HasLineOfSight( probePos, s.pos + s.normal * 0.5f ) )
+                {
+                    continue;
+                }
+                Vec3 sub = chosenFlux * g;
+                s.resRgb = {
+                    std::max( 0.0f, s.resRgb.x - sub.x ),
+                    std::max( 0.0f, s.resRgb.y - sub.y ),
+                    std::max( 0.0f, s.resRgb.z - sub.z ),
+                };
+            }
+        }
+
+        debug::Info( "BspLightEstimator: inferred {} emissive-face lights from {}",
+                     estimated.size(),
+                     foundPath->string() );
+        return estimated;
+    }
+
     if( hasSkyFaces && !hasExistingDirectional && bsp.bspSunLight.has_value() )
     {
         estimated.push_back( *bsp.bspSunLight );
@@ -1676,12 +1986,13 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
         size_t             stride = std::max< size_t >( 1, samples.size() / 2048 );
         for( size_t i = 0; i < samples.size(); i += stride )
         {
-            if( samples[ i ].style != 0 )
+            if( samples[ i ].style != 0 || samples[ i ].normal.z < -0.1f )
             {
                 continue;
             }
+            Vec3 probeDir = Normalize( samples[ i ].normal + Vec3{ 0.0f, 0.0f, 1.0f } );
             if( bsp.TraceHitsSky( samples[ i ].pos + samples[ i ].normal * 2.0f,
-                                  samples[ i ].normal,
+                                  probeDir,
                                   16384.0f ) )
             {
                 samples[ i ].skyVisible = true;
@@ -1691,7 +2002,7 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
 
         if( skySampleIndices.size() >= 12 )
         {
-            constexpr int   NUM_SUN_DIRS = 48;
+            constexpr int   NUM_SUN_DIRS = 96;
             constexpr float GOLDEN_ANGLE = 2.39996323f;
 
             Vec3  bestSunDir{ 0.3f, 0.3f, -0.9f };
@@ -1721,7 +2032,7 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
                     continue;
                 }
 
-                double sumG2 = 0.0, sumGR = 0.0, sumGG = 0.0, sumGB = 0.0;
+                double sumG1 = 0.0, sumG2 = 0.0, sumGR = 0.0, sumGG = 0.0, sumGB = 0.0;
                 double sumR = 0.0, sumG = 0.0, sumB = 0.0;
                 double cnt = 0.0;
                 std::vector< float > gs( skySampleIndices.size(), 0.0f );
@@ -1735,6 +2046,7 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
                                                  ? ndl
                                                  : 0.0f;
                     gs[ j ] = vis;
+                    sumG1 += double( vis );
                     sumG2 += double( vis * vis );
                     sumGR += double( vis * s.resRgb.x );
                     sumGG += double( vis * s.resRgb.y );
@@ -1752,9 +2064,9 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
 
                 Vec3  amb{ float( sumR / cnt ) * 0.25f, float( sumG / cnt ) * 0.25f, float( sumB / cnt ) * 0.25f };
                 Vec3  sun{
-                    float( std::max( 0.0, ( sumGR - double( amb.x ) * std::sqrt( sumG2 ) ) / sumG2 ) ),
-                    float( std::max( 0.0, ( sumGG - double( amb.y ) * std::sqrt( sumG2 ) ) / sumG2 ) ),
-                    float( std::max( 0.0, ( sumGB - double( amb.z ) * std::sqrt( sumG2 ) ) / sumG2 ) ),
+                    float( std::max( 0.0, ( sumGR - double( amb.x ) * sumG1 ) / sumG2 ) ),
+                    float( std::max( 0.0, ( sumGG - double( amb.y ) * sumG1 ) / sumG2 ) ),
+                    float( std::max( 0.0, ( sumGB - double( amb.z ) * sumG1 ) / sumG2 ) ),
                 };
                 float loss = 0.0f;
                 for( size_t j = 0; j < skySampleIndices.size(); j++ )
@@ -1779,7 +2091,7 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
                     .isExportable           = true,
                     .extra                  = {},
                     .color                  = Utils::PackColorFromFloat( normC.x, normC.y, normC.z, 1.0f ),
-                    .intensity              = std::clamp( maxSunC * 7000.0f, 1500.0f, 12000.0f ),
+                    .intensity              = std::clamp( maxSunC * 1750.0f, 400.0f, 3000.0f ),
                     .direction              = ToRg( bestSunDir ),
                     .angularDiameterDegrees = 0.5f,
                 } );
@@ -2067,9 +2379,9 @@ std::vector< RTGL1::GenericLight > RTGL1::BspLightEstimator::EstimateLights(
                 RgLightExtraInfo  extra{ .exists = ( style != 0 ) ? 1u : 0u, .lightstyle = int( style ) };
 
                 float exportLumens = std::clamp(
-                    metricLumens * 0.15f,
-                    500.0f,
-                    Utils::IntensityFromNonMetric( 60.0f, oneGameUnitInMeters ) );
+                    metricLumens * 0.55f,
+                    Utils::IntensityFromNonMetric( 10.0f, oneGameUnitInMeters ),
+                    Utils::IntensityFromNonMetric( 250.0f, oneGameUnitInMeters ) );
 
                 if( spotFit.useSpot )
                 {
