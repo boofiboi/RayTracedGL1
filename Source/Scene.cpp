@@ -331,7 +331,8 @@ void RTGL1::Scene::NewScene( VkCommandBuffer           cmd,
     staticLights.clear();
     estimatedBspLights.clear();
     pendingExistingLights.clear();
-    pendingBspLightEstimate = !staticScene;
+    hasStaticScene          = static_cast< bool >( staticScene );
+    pendingBspLightEstimate = !hasStaticScene;
 
     textureManager.FreeAllImportedMaterials( frameIndex );
 
@@ -404,6 +405,11 @@ bool RTGL1::Scene::StaticMeshExists( const RgMeshInfo&          mesh,
     }
 
     return staticMeshNames.contains( std::string( mesh.pMeshName ) );
+}
+
+bool RTGL1::Scene::HasStaticScene() const
+{
+    return hasStaticScene;
 }
 
 bool RTGL1::Scene::HasPendingBspLightEstimate() const

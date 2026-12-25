@@ -1169,7 +1169,9 @@ void RTGL1::VulkanDevice::UploadMeshPrimitive( const RgMeshInfo*          pMesh,
 
         if( prim.pEditorInfo && prim.pEditorInfo->attachedLightExists )
         {
-            if( prim.pEditorInfo->attachedLightEvenOnDynamic && r != UploadResult::ExportableStatic )
+            bool allowAttachedLight =
+                prim.pEditorInfo->attachedLightEvenOnDynamic || !scene->HasStaticScene();
+            if( allowAttachedLight && r != UploadResult::ExportableStatic )
             {
                 GltfExporter::MakeLightsForPrimitiveDynamic( *pMesh,
                                                              prim,

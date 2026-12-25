@@ -97,6 +97,7 @@ public:
     std::optional< uint64_t > TryGetVolumetricLight(
         const RgDrawFrameIlluminationParams& params ) const;
 
+    bool                         HasStaticScene() const;
     bool                         HasPendingBspLightEstimate() const;
     std::vector< GenericLight >  TakePendingExistingLights();
     void                         SetEstimatedBspLights( std::vector< GenericLight >&& lights );
@@ -125,6 +126,7 @@ private:
     std::vector< GenericLight >       staticLights;
     std::vector< GenericLight >       estimatedBspLights;
     std::vector< GenericLight >       pendingExistingLights;
+    bool                              hasStaticScene{ false };
     bool                              pendingBspLightEstimate{ false };
 
     StaticGeometryToken  makingStatic{};
