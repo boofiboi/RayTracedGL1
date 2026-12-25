@@ -995,7 +995,7 @@ void RTGL1::FSR3FrameGeneration::PrepareFrame(
     prepareDesc.jitterOffset            = { -jitterOffset.data[ 0 ], -jitterOffset.data[ 1 ] };
     prepareDesc.motionVectorScale       = { float( rsState.renderWidth ), float( rsState.renderHeight ) };
     prepareDesc.frameTimeDelta          = float( timeDelta * 1000.0 );
-    prepareDesc.reset                   = resetAccumulation;
+    prepareDesc.unused_reset            = resetAccumulation;
     prepareDesc.cameraNear              = nearPlane;
     prepareDesc.cameraFar               = farPlane;
     prepareDesc.cameraFovAngleVertical  = fovVerticalRad;

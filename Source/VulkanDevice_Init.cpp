@@ -228,11 +228,13 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
                                    memAllocator,
                                    VK_FORMAT_B8G8R8A8_UNORM );
 
+#ifdef RG_USE_SURFACE_WIN32
         if( dlssgFrameGen->IsLoaded() && info->pWin32SurfaceInfo != nullptr )
         {
             surface = dlssgFrameGen->CreateWin32Surface(
                 instance, info->pWin32SurfaceInfo->hinstance, info->pWin32SurfaceInfo->hwnd );
         }
+#endif
         if( surface == VK_NULL_HANDLE )
         {
             surface = GetSurfaceFromUser( instance, *info );
