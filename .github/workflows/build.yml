@@ -33,6 +33,13 @@ jobs:
           repository: NVIDIA/DLSS
           path: Source/External/DLSS
 
+      - name: Download Streamline SDK
+        uses: actions/checkout@v4
+        with:
+          repository: NVIDIA-RTX/Streamline
+          ref: v2.14.16
+          path: Source/External/Streamline
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -85,9 +92,6 @@ jobs:
           Copy-Item -Path "Build/x64-Release/Release/RayTracedGL1.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
           Copy-Item -Path "Build/x64-Release/Release/RayTracedGL1.lib" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
           Copy-Item -Path "Build/x64-Release/Release/NRI.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
-          if (Test-Path "Source/External/DLSS/lib/Windows_x86_64/rel") {
-            Copy-Item -Path "Source/External/DLSS/lib/Windows_x86_64/rel/*.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
-          }
           Copy-Item -Path "Source/FSR4/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
           Copy-Item -Path "Source/FSR4/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
           Copy-Item -Path "Source/FSR4/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_vk.dll" -Destination "artifact_rtgl1/Build/x64-Release/Release/" -Force
@@ -167,9 +171,6 @@ jobs:
           cp -f Build/linux-x64-Release/libRayTracedGL1.so artifact_rtgl1/Build/linux-x64-Release/
           cp -f Build/linux-x64-Release/libNRI.so artifact_rtgl1/Build/linux-x64-Release/
           cp -f Build/linux-x64-Release/libamd_fidelityfx_vk.so artifact_rtgl1/Build/linux-x64-Release/
-          if [ -d Source/External/DLSS/lib/Linux_x86_64/rel ]; then
-            cp -f Source/External/DLSS/lib/Linux_x86_64/rel/*.so* artifact_rtgl1/Build/linux-x64-Release/
-          fi
           cp -f bin/libamd_fidelityfx_vk.so artifact_rtgl1/bin/
           cp -f Build/shaders/*.spv artifact_rtgl1/Build/shaders/
 
