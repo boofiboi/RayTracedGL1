@@ -970,6 +970,7 @@ typedef struct RgDrawFrameRenderResolutionParams
     // Drop history, e.g. if there's camera changed its position drastically.
     RgBool32                    resetUpscalerHistory;
     RgBool32                    enableFrameGeneration;
+    uint32_t                    frameGenerationNumGeneratedFrames;
 } RgDrawFrameRenderResolutionParams;
 
 typedef struct RgDrawFrameLightmapParams
@@ -1054,6 +1055,7 @@ RGAPI void RGCONV               rgUtilImScratchPushVertices( RgInstance instance
 RGAPI RgBool32 RGCONV           rgUtilIsUpscaleTechniqueAvailable( RgInstance instance, RgRenderUpscaleTechnique technique );
 RGAPI RgBool32 RGCONV           rgUtilIsFrameGenerationAvailable( RgInstance instance );
 RGAPI RgBool32 RGCONV           rgUtilIsDlssgAvailable( RgInstance instance );
+RGAPI uint32_t RGCONV           rgUtilGetDlssgMaxGeneratedFrames( RgInstance instance );
 RGAPI RgBool32 RGCONV           rgUtilIsExportActive( RgInstance instance );
 RGAPI const char* RGCONV        rgUtilGetResultDescription( RgResult result );
 RGAPI RgColor4DPacked32 RGCONV  rgUtilPackColorByte4D( uint8_t r, uint8_t g, uint8_t b, uint8_t a );

@@ -43,8 +43,9 @@ namespace detail
             .resolutionMode        = RG_RENDER_RESOLUTION_MODE_QUALITY,
             .customRenderSize      = {},
             .pPixelizedRenderSize  = nullptr,
-            .resetUpscalerHistory  = false,
-            .enableFrameGeneration = false,
+            .resetUpscalerHistory              = false,
+            .enableFrameGeneration             = false,
+            .frameGenerationNumGeneratedFrames = 1,
         };
     };
 

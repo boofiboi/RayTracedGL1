@@ -1,23 +1,3 @@
-// Copyright (c) 2020-2021 Sultim Tsyrendashiev
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 #include "Swapchain.h"
 
 #include <algorithm>
@@ -55,6 +35,7 @@ RTGL1::Swapchain::Swapchain( VkDevice                                _device,
     , physDevice( _physDevice )
     , cmdManager( std::move( _cmdManager ) )
     , fgHooks( nullptr )
+    , requestedFgHooks( nullptr )
     , surfaceFormat{}
     , presentModeVsync( VK_PRESENT_MODE_FIFO_KHR )
     , presentModeImmediate( VK_PRESENT_MODE_FIFO_KHR )
@@ -62,19 +43,18 @@ RTGL1::Swapchain::Swapchain( VkDevice                                _device,
     , hasMailbox( false )
     , hasImmediate( false )
     , requestedVsync( true )
-    , requestedFrameGen( false )
     , requestedExtent{ 0, 0 }
     , surfaceExtent{ UINT32_MAX, UINT32_MAX }
     , isVsync( true )
     , isFrameGen( false )
     , swapchain( VK_NULL_HANDLE )
     , currentSwapchainIndex( UINT32_MAX )
+    , lastPresentedImageIndex( UINT32_MAX )
     , cachedCapabilities{}
     , capabilitiesDirty( true )
 {
     VkResult r;
 
-    // find surface format
     {
         uint32_t formatCount = 0;
         r = vkGetPhysicalDeviceSurfaceFormatsKHR( physDevice, surface, &formatCount, nullptr );
@@ -134,7 +114,6 @@ RTGL1::Swapchain::Swapchain( VkDevice                                _device,
         }
     }
 
-    // find present modes
     {
         uint32_t presentModeCount = 0;
         r                         = vkGetPhysicalDeviceSurfacePresentModesKHR(
@@ -264,17 +243,17 @@ bool RTGL1::Swapchain::RequestVsync( bool enable )
     return requestedVsync != isVsync;
 }
 
-bool RTGL1::Swapchain::RequestFrameGeneration( bool enable )
+bool RTGL1::Swapchain::RequestFrameGeneratorHooks( IFrameGeneratorSwapchain* hooks )
 {
-    requestedFrameGen = enable;
-    return requestedFrameGen != isFrameGen;
+    requestedFgHooks = hooks;
+    return requestedFgHooks != fgHooks;
 }
 
 VkPresentModeKHR RTGL1::Swapchain::GetTargetPresentMode( bool vsync, bool frameGen ) const
 {
     if( vsync )
     {
-        return presentModeVsync;
+        return frameGen ? VK_PRESENT_MODE_FIFO_KHR : presentModeVsync;
     }
 
     if( frameGen && hasImmediate )
@@ -287,12 +266,14 @@ VkPresentModeKHR RTGL1::Swapchain::GetTargetPresentMode( bool vsync, bool frameG
 
 void RTGL1::Swapchain::AcquireImage( VkSemaphore imageAvailableSemaphore )
 {
-    VkExtent2D requestedExtent = GetOptimalExtent();
+    VkExtent2D targetExtent = GetOptimalExtent();
 
-    if( requestedExtent != surfaceExtent ||
-        GetTargetPresentMode( requestedVsync, requestedFrameGen ) != currentPresentMode )
+    if( swapchain == VK_NULL_HANDLE ||
+        targetExtent != surfaceExtent ||
+        requestedFgHooks != fgHooks ||
+        GetTargetPresentMode( requestedVsync, requestedFgHooks != nullptr ) != currentPresentMode )
     {
-        TryRecreate( requestedExtent, requestedVsync, requestedFrameGen );
+        TryRecreate( targetExtent, requestedVsync, requestedFgHooks );
     }
 
     uint32_t recreateAttempts = 0;
@@ -330,7 +311,7 @@ void RTGL1::Swapchain::AcquireImage( VkSemaphore imageAvailableSemaphore )
         else if( r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR )
         {
             InvalidateCapabilities();
-            TryRecreate( GetOptimalExtent(), requestedVsync, requestedFrameGen );
+            TryRecreate( GetOptimalExtent(), requestedVsync, requestedFgHooks );
 
             if( ++recreateAttempts > 16 )
             {
@@ -354,13 +335,11 @@ void RTGL1::Swapchain::BlitForPresent( VkCommandBuffer cmd,
                                        VkFilter        filter,
                                        VkImageLayout   srcImageLayout )
 {
-    // if source has almost the same size as the surface, then use nearest blit
     if( std::abs( int( srcImageWidth )  - int( surfaceExtent.width  ) ) < 8 &&
         std::abs( int( srcImageHeight ) - int( surfaceExtent.height ) ) < 8 )
     {
         filter = VK_FILTER_NEAREST;
     }
-
 
     VkImageBlit region = {};
 
@@ -378,17 +357,16 @@ void RTGL1::Swapchain::BlitForPresent( VkCommandBuffer cmd,
 
     VkImage       swapchainImage       = swapchainImages[ currentSwapchainIndex ];
     VkImageLayout swapchainImageLayout = ( fgHooks && fgHooks->IsActive() )
-                                              ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                                              : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+                                             ? fgHooks->GetPresentImageLayout()
+                                             : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     VkAccessFlags swapchainAccessMask  = ( fgHooks && fgHooks->IsActive() )
-                                              ? VK_ACCESS_SHADER_READ_BIT
-                                              : 0;
+                                             ? fgHooks->GetPresentImageAccessMask()
+                                             : 0;
 
-    // set layout for blit
     Utils::BarrierImage( cmd,
                          srcImage,
-                         VK_ACCESS_SHADER_WRITE_BIT,
-                         VK_ACCESS_TRANSFER_WRITE_BIT,
+                         VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                         VK_ACCESS_TRANSFER_READ_BIT,
                          srcImageLayout,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL );
 
@@ -408,10 +386,9 @@ void RTGL1::Swapchain::BlitForPresent( VkCommandBuffer cmd,
                     &region,
                     filter );
 
-    // restore layouts
     Utils::BarrierImage( cmd,
                          srcImage,
-                         VK_ACCESS_TRANSFER_WRITE_BIT,
+                         VK_ACCESS_TRANSFER_READ_BIT,
                          VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          srcImageLayout );
@@ -426,20 +403,43 @@ void RTGL1::Swapchain::BlitForPresent( VkCommandBuffer cmd,
 
 void RTGL1::Swapchain::BlitPreviousForPresent( VkCommandBuffer cmd )
 {
-    VkImage src = swapchainImages[ Utils::GetPreviousByModulo(
-        currentSwapchainIndex, uint32_t( swapchainImages.size() ) ) ];
-
     VkImage dst = swapchainImages[ currentSwapchainIndex ];
 
-    VkImageLayout swapchainImageLayout = ( fgHooks && fgHooks->IsActive() )
-                                              ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                                              : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    VkAccessFlags swapchainAccessMask  = ( fgHooks && fgHooks->IsActive() )
-                                              ? VK_ACCESS_SHADER_READ_BIT
-                                              : 0;
-    VkPipelineStageFlags2 swapchainDstStage = ( fgHooks && fgHooks->IsActive() )
-                                                  ? VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
-                                                  : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+    VkImageLayout         swapchainImageLayout = ( fgHooks && fgHooks->IsActive() )
+                                                     ? fgHooks->GetPresentImageLayout()
+                                                     : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAccessFlags         swapchainAccessMask  = ( fgHooks && fgHooks->IsActive() )
+                                                     ? fgHooks->GetPresentImageAccessMask()
+                                                     : 0;
+    VkPipelineStageFlags2 swapchainDstStage    = ( fgHooks && fgHooks->IsActive() )
+                                                     ? fgHooks->GetPresentImageStageMask()
+                                                     : VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+
+    if( lastPresentedImageIndex >= swapchainImages.size() ||
+        lastPresentedImageIndex == currentSwapchainIndex )
+    {
+        Utils::BarrierImage( cmd,
+                             dst,
+                             0,
+                             VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_IMAGE_LAYOUT_UNDEFINED,
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL );
+
+        VkClearColorValue       clearColor = { { 0.0f, 0.0f, 0.0f, 1.0f } };
+        VkImageSubresourceRange range      = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        vkCmdClearColorImage(
+            cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearColor, 1, &range );
+
+        Utils::BarrierImage( cmd,
+                             dst,
+                             VK_ACCESS_TRANSFER_WRITE_BIT,
+                             swapchainAccessMask,
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                             swapchainImageLayout );
+        return;
+    }
+
+    VkImage src = swapchainImages[ lastPresentedImageIndex ];
 
     {
         VkImageMemoryBarrier2 bs[] = {
@@ -468,7 +468,7 @@ void RTGL1::Swapchain::BlitPreviousForPresent( VkCommandBuffer cmd )
                 .srcAccessMask       = VK_ACCESS_2_NONE,
                 .dstStageMask        = VK_PIPELINE_STAGE_2_COPY_BIT,
                 .dstAccessMask       = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                .oldLayout           = swapchainImageLayout,
+                .oldLayout           = VK_IMAGE_LAYOUT_UNDEFINED,
                 .newLayout           = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -579,29 +579,41 @@ void RTGL1::Swapchain::OnQueuePresent( VkResult queuePresentResult )
     if( queuePresentResult == VK_ERROR_OUT_OF_DATE_KHR || queuePresentResult == VK_SUBOPTIMAL_KHR )
     {
         InvalidateCapabilities();
-        TryRecreate( GetOptimalExtent(), requestedVsync, requestedFrameGen );
+        TryRecreate( GetOptimalExtent(), requestedVsync, requestedFgHooks );
     }
 }
 
-bool RTGL1::Swapchain::TryRecreate( const VkExtent2D& newExtent, bool vsync, bool frameGen )
+bool RTGL1::Swapchain::TryRecreate( const VkExtent2D&         newExtent,
+                                    bool                      vsync,
+                                    IFrameGeneratorSwapchain* newHooks )
 {
-    const VkPresentModeKHR targetPresentMode = GetTargetPresentMode( vsync, frameGen );
-    if( surfaceExtent == newExtent && currentPresentMode == targetPresentMode )
+    const bool             hooksChanged      = ( newHooks != fgHooks );
+    const VkPresentModeKHR targetPresentMode = GetTargetPresentMode( vsync, newHooks != nullptr );
+
+    if( swapchain != VK_NULL_HANDLE &&
+        !hooksChanged &&
+        surfaceExtent == newExtent &&
+        currentPresentMode == targetPresentMode )
     {
         isVsync    = vsync;
-        isFrameGen = frameGen;
+        isFrameGen = ( newHooks != nullptr );
         return false;
-    }
-
-    if( fgHooks && fgHooks->IsActive() )
-    {
-        fgHooks->WaitForPresents();
     }
 
     cmdManager->WaitDeviceIdle();
 
-    VkSwapchainKHR old = DestroyWithoutSwapchain();
-    Create( newExtent.width, newExtent.height, vsync, frameGen, old );
+    const bool     isRecreatingSameHooks = !hooksChanged;
+    VkSwapchainKHR old                   = DestroyWithoutSwapchain( isRecreatingSameHooks );
+
+    if( hooksChanged && old != VK_NULL_HANDLE )
+    {
+        vkDestroySwapchainKHR( device, old, nullptr );
+        old = VK_NULL_HANDLE;
+    }
+
+    fgHooks = newHooks;
+
+    Create( newExtent.width, newExtent.height, vsync, newHooks != nullptr, old );
 
     return true;
 }
@@ -612,10 +624,11 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
                                bool           frameGen,
                                VkSwapchainKHR oldSwapchain )
 {
-    this->isVsync            = vsync;
-    this->isFrameGen         = frameGen;
-    this->surfaceExtent      = { newWidth, newHeight };
-    this->currentPresentMode = GetTargetPresentMode( vsync, frameGen );
+    this->isVsync                 = vsync;
+    this->isFrameGen              = frameGen;
+    this->surfaceExtent           = { newWidth, newHeight };
+    this->currentPresentMode      = GetTargetPresentMode( vsync, frameGen );
+    this->lastPresentedImageIndex = UINT32_MAX;
 
     const VkSurfaceCapabilitiesKHR& surfCapabilities = GetCapabilities();
 
@@ -637,6 +650,7 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
     assert( swapchain == VK_NULL_HANDLE );
     assert( swapchainImages.empty() );
     assert( swapchainViews.empty() );
+    assert( renderFinishedSemaphores.empty() );
 
     uint32_t imageCount = std::max( 4U, surfCapabilities.minImageCount );
     if( surfCapabilities.maxImageCount > 0 )
@@ -653,7 +667,7 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
         .imageExtent      = surfaceExtent,
         .imageArrayLayers = 1,
         .imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                      VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
         .preTransform     = surfCapabilities.currentTransform,
         .compositeAlpha   = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
@@ -662,9 +676,15 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
         .oldSwapchain     = oldSwapchain,
     };
 
-    if( fgHooks && fgHooks->CreateSwapchain( swapchainInfo, &swapchain ) != VK_SUCCESS )
+    if( fgHooks != nullptr )
     {
-        swapchain = VK_NULL_HANDLE;
+        if( fgHooks->CreateSwapchain( swapchainInfo, &swapchain ) != VK_SUCCESS )
+        {
+            swapchain        = VK_NULL_HANDLE;
+            fgHooks          = nullptr;
+            requestedFgHooks = nullptr;
+            isFrameGen       = false;
+        }
     }
 
     if( swapchain == VK_NULL_HANDLE )
@@ -690,6 +710,7 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
 
     swapchainImages.resize( imageCount );
     swapchainViews.resize( imageCount );
+    renderFinishedSemaphores.resize( imageCount, VK_NULL_HANDLE );
 
     if( fgHooks && fgHooks->IsActive() )
     {
@@ -719,10 +740,27 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
         r = vkCreateImageView( device, &viewInfo, nullptr, &swapchainViews[ i ] );
         VK_CHECKERROR( r );
 
+        VkSemaphoreCreateInfo semaphoreInfo = {
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+        };
+        r = vkCreateSemaphore( device, &semaphoreInfo, nullptr, &renderFinishedSemaphores[ i ] );
+        VK_CHECKERROR( r );
+
         SET_DEBUG_NAME( device, swapchainImages[ i ], VK_OBJECT_TYPE_IMAGE, "Swapchain image" );
         SET_DEBUG_NAME(
             device, swapchainViews[ i ], VK_OBJECT_TYPE_IMAGE_VIEW, "Swapchain image view" );
+        SET_DEBUG_NAME( device,
+                        renderFinishedSemaphores[ i ],
+                        VK_OBJECT_TYPE_SEMAPHORE,
+                        "Swapchain render finished semaphore" );
     }
+
+    VkImageLayout initialLayout = ( fgHooks && fgHooks->IsActive() )
+                                      ? fgHooks->GetPresentImageLayout()
+                                      : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    VkAccessFlags initialAccess = ( fgHooks && fgHooks->IsActive() )
+                                      ? fgHooks->GetPresentImageAccessMask()
+                                      : 0;
 
     VkCommandBuffer cmd = cmdManager->StartGraphicsCmd();
 
@@ -731,9 +769,9 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
         Utils::BarrierImage( cmd,
                              swapchainImages[ i ],
                              0,
-                             0,
+                             initialAccess,
                              VK_IMAGE_LAYOUT_UNDEFINED,
-                             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR );
+                             initialLayout );
     }
 
     cmdManager->Submit( cmd );
@@ -744,26 +782,38 @@ void RTGL1::Swapchain::Create( uint32_t       newWidth,
 
 void RTGL1::Swapchain::Destroy()
 {
-    VkSwapchainKHR old = DestroyWithoutSwapchain();
+    VkSwapchainKHR old = DestroyWithoutSwapchain( false );
     if( old != VK_NULL_HANDLE )
     {
         vkDestroySwapchainKHR( device, old, nullptr );
     }
 }
 
-VkSwapchainKHR RTGL1::Swapchain::DestroyWithoutSwapchain()
+VkSwapchainKHR RTGL1::Swapchain::DestroyWithoutSwapchain( bool isRecreating )
 {
     if( fgHooks && fgHooks->IsActive() )
     {
         fgHooks->WaitForPresents();
+        fgHooks->DeviceWaitIdle( device );
     }
-
-    vkDeviceWaitIdle( device );
+    else
+    {
+        vkDeviceWaitIdle( device );
+    }
 
     if( swapchain != VK_NULL_HANDLE )
     {
         CallDestroySubscribers();
     }
+
+    for( VkSemaphore s : renderFinishedSemaphores )
+    {
+        if( s != VK_NULL_HANDLE )
+        {
+            vkDestroySemaphore( device, s, nullptr );
+        }
+    }
+    renderFinishedSemaphores.clear();
 
     for( VkImageView v : swapchainViews )
     {
@@ -772,13 +822,14 @@ VkSwapchainKHR RTGL1::Swapchain::DestroyWithoutSwapchain()
 
     swapchainViews.clear();
     swapchainImages.clear();
+    lastPresentedImageIndex = UINT32_MAX;
 
     VkSwapchainKHR old = swapchain;
     swapchain          = VK_NULL_HANDLE;
 
-    if( fgHooks && fgHooks->IsActive() )
+    if( fgHooks && fgHooks->IsActive() && old != VK_NULL_HANDLE )
     {
-        fgHooks->DestroySwapchain( old );
+        fgHooks->DestroySwapchain( old, isRecreating );
         old = VK_NULL_HANDLE;
     }
 
@@ -814,11 +865,22 @@ RTGL1::Swapchain::~Swapchain()
 
 VkResult RTGL1::Swapchain::Present( VkQueue queue, const VkPresentInfoKHR* pPresentInfo )
 {
+    VkResult r;
     if( fgHooks && fgHooks->IsActive() )
     {
-        return fgHooks->QueuePresent( queue, *pPresentInfo );
+        r = fgHooks->QueuePresent( queue, *pPresentInfo );
     }
-    return vkQueuePresentKHR( queue, pPresentInfo );
+    else
+    {
+        r = vkQueuePresentKHR( queue, pPresentInfo );
+    }
+
+    if( r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR )
+    {
+        lastPresentedImageIndex = currentSwapchainIndex;
+    }
+
+    return r;
 }
 
 bool RTGL1::Swapchain::IsFrameGenerationEnabled() const
@@ -826,9 +888,9 @@ bool RTGL1::Swapchain::IsFrameGenerationEnabled() const
     return fgHooks && fgHooks->IsActive();
 }
 
-void RTGL1::Swapchain::SetFrameGenerator( IFrameGeneratorSwapchain* hooks )
+RTGL1::IFrameGeneratorSwapchain* RTGL1::Swapchain::GetActiveFrameGeneratorHooks() const
 {
-    fgHooks = hooks;
+    return fgHooks;
 }
 
 void RTGL1::Swapchain::Subscribe( std::shared_ptr< ISwapchainDependency > subscriber )
@@ -888,4 +950,10 @@ VkSwapchainKHR RTGL1::Swapchain::GetHandle() const
 {
     assert( swapchain );
     return swapchain;
+}
+
+VkSemaphore RTGL1::Swapchain::GetCurrentRenderFinishedSemaphore() const
+{
+    assert( currentSwapchainIndex < renderFinishedSemaphores.size() );
+    return renderFinishedSemaphores[ currentSwapchainIndex ];
 }

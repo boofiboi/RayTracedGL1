@@ -46,10 +46,19 @@ VkCommandBuffer RTGL1::VulkanDevice::BeginFrame( const RgStartFrameInfo& info )
             device, frameFences[ frameIndex ], outOfFrameFences[ frameIndex ] );
     }
 
+    activeFrameGen = SelectFrameGenerator( frameGenerationActive, frameGenWantedDlss );
+    IFrameGeneratorSwapchain* targetHooks =
+        activeFrameGen ? activeFrameGen->GetSwapchainHooks() : nullptr;
+
     swapchain->RequestExtent( info.surfaceSize.width, info.surfaceSize.height );
     swapchain->RequestVsync( vsync );
-    swapchain->RequestFrameGeneration( frameGenerationActive );
+    swapchain->RequestFrameGeneratorHooks( targetHooks );
     swapchain->AcquireImage( imageAvailableSemaphores[ frameIndex ] );
+
+    if( activeFrameGen && swapchain->GetActiveFrameGeneratorHooks() == targetHooks )
+    {
+        activeFrameGen->OnFrameBegin( frameId );
+    }
 
     VkSemaphore semaphoreToWaitOnSubmit = imageAvailableSemaphores[ frameIndex ];
 
@@ -110,21 +119,6 @@ VkCommandBuffer RTGL1::VulkanDevice::BeginFrame( const RgStartFrameInfo& info )
 #endif
 
     VkCommandBuffer cmd = cmdManager->StartGraphicsCmd();
-    {
-        VkMemoryBarrier2 frameSyncBarrier = {
-            .sType         = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
-            .srcStageMask  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            .srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-            .dstStageMask  = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-        };
-        VkDependencyInfo frameSyncDep = {
-            .sType              = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-            .memoryBarrierCount = 1,
-            .pMemoryBarriers    = &frameSyncBarrier,
-        };
-        svkCmdPipelineBarrier2KHR( cmd, &frameSyncDep );
-    }
     BeginCmdLabel( cmd, "Prepare for frame" );
 
     textureManager->TryHotReload( cmd, frameIndex );
@@ -677,7 +671,6 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
     bool                  resetUpscalerForFrame   = false;
     {
         const auto& params = AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo );
-        double      timeDelta = std::clamp< double >( currentFrameTime - previousFrameTime, 0.0005, 0.25 );
 
         upscaleTechniqueChanged = ( prevUpscaleTechnique != renderResolution.GetUpscaleTechnique() );
         prevUpscaleTechnique    = renderResolution.GetUpscaleTechnique();
@@ -687,7 +680,6 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         forceUpscalerReset       = drawInfo.presentPrevFrame;
         forceHistoryReset        = false;
 
-        // upscale finalized image
         if( IUpscaler* activeUpscaler = GetActiveUpscaler() )
         {
             accum = activeUpscaler->Apply( cmd,
@@ -695,7 +687,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
                                            framebuffers,
                                            renderResolution,
                                            jitter,
-                                           timeDelta,
+                                           wallTimeDelta,
                                            drawInfo.cameraNear,
                                            drawInfo.cameraFar,
                                            drawInfo.fovYRadians,
@@ -714,19 +706,26 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
                                                 renderResolution.UpscaledWidth(),
                                                 renderResolution.UpscaledHeight(),
                                                 float( currentFrameTime + postEffectTimeOffset ) };
-    bool nvActive = false;
-    bool fgIsDlssActive = false;
-    bool fgActiveThisFrame = false;
-    if( frameGenerator )
     {
         const auto& params = AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo );
-        fgIsDlssActive = renderResolution.IsNvDlssEnabled();
-        const bool fgSupported = frameGenerator->IsAvailable() &&
-                                 ( fgIsDlssActive ? ( nvDlss && nvDlss->IsDlssgAvailable() ) : true );
-        frameGenerationActive = fgSupported && params.enableFrameGeneration;
-        fgActiveThisFrame     = frameGenerationActive && !drawInfo.presentPrevFrame;
+        frameGenWantedDlss   = renderResolution.IsNvDlssEnabled();
+        frameGenNumGenerated = std::max( 1u, params.frameGenerationNumGeneratedFrames );
+        IFrameGenerator* desiredFg =
+            SelectFrameGenerator( params.enableFrameGeneration, frameGenWantedDlss );
+        frameGenerationActive = ( desiredFg != nullptr );
     }
-    const bool splitNvForFsrFg = fgActiveThisFrame && !fgIsDlssActive;
+
+    IFrameGeneratorSwapchain* liveSwapchainHooks = swapchain->GetActiveFrameGeneratorHooks();
+    const bool fgReadyThisFrame =
+        activeFrameGen != nullptr &&
+        liveSwapchainHooks != nullptr &&
+        activeFrameGen->GetSwapchainHooks() == liveSwapchainHooks &&
+        liveSwapchainHooks->IsActive();
+    const bool fgActiveThisFrame =
+        fgReadyThisFrame &&
+        frameGenerationActive &&
+        ( SelectFrameGenerator( true, frameGenWantedDlss ) == activeFrameGen ) &&
+        !drawInfo.presentPrevFrame;
 
     {
         if( renderResolution.IsDedicatedSharpeningEnabled() )
@@ -763,8 +762,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         }
         if( effectNightVision->Setup( args, postef.pNightVision ) )
         {
-            nvActive = true;
-            effectNightVision->SetMode( splitNvForFsrFg ? 1u : 0u );
+            effectNightVision->SetMode( 0u );
             accum = effectNightVision->Apply( args, accum );
         }
         if( effectInverseBW->Setup( args, postef.pInverseBlackAndWhite ) )
@@ -793,58 +791,39 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         }
     }
 
-    if( frameGenerator )
+    bool capturedHudless = false;
+    if( fgActiveThisFrame )
     {
-        const auto& params = AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo );
-        double timeDelta = std::clamp< double >( currentFrameTime - previousFrameTime, 0.0005, 0.25 );
+        FramebufferImageIndex hudlessSource =
+            !Utils::IsSRGB( swapchain->GetSurfaceFormat() )
+                ? effectSrgbEncode->Apply( args, accum )
+                : accum;
 
-        if( splitNvForFsrFg )
-        {
-            FramebufferImageIndex hudlessSource =
-                !Utils::IsSRGB( swapchain->GetSurfaceFormat() )
-                    ? effectSrgbEncode->Apply( args, accum )
-                    : accum;
+        auto [ accumImage, accumView, accumFormat, accumSz ] =
+            framebuffers->GetImageHandles(
+                hudlessSource, frameIndex, renderResolution.GetResolutionState() );
 
-            auto [ accumImage, accumView, accumFormat, accumSz ] =
-                framebuffers->GetImageHandles(
-                    hudlessSource, frameIndex, renderResolution.GetResolutionState() );
-
-            frameGenerator->CaptureHudless( cmd,
-                                            frameIndex,
-                                            accumImage,
-                                            renderResolution.UpscaledWidth(),
-                                            renderResolution.UpscaledHeight() );
-        }
-
-        if( fgActiveThisFrame )
-        {
-            frameGenerator->PrepareFrame( cmd,
-                                          frameIndex,
-                                          framebuffers,
-                                          renderResolution,
-                                          jitter,
-                                          timeDelta,
-                                          drawInfo.cameraNear,
-                                          drawInfo.cameraFar,
-                                          drawInfo.fovYRadians,
-                                          resetUpscalerForFrame || drawInfo.presentPrevFrame,
-                                          uniform->GetData()->invView,
-                                          frameId );
-        }
-
-        frameGenerator->ConfigureFrame( swapchain->GetHandle(),
+        activeFrameGen->CaptureHudless( cmd,
                                         frameIndex,
+                                        accumImage,
                                         renderResolution.UpscaledWidth(),
-                                        renderResolution.UpscaledHeight(),
-                                        frameId,
-                                        fgActiveThisFrame,
-                                        fgIsDlssActive );
-    }
+                                        renderResolution.UpscaledHeight() );
+        capturedHudless = true;
 
-    if( nvActive && splitNvForFsrFg )
-    {
-        effectNightVision->SetMode( 2u );
-        accum = effectNightVision->Apply( args, accum );
+        activeFrameGen->PrepareFrame( cmd,
+                                      frameIndex,
+                                      framebuffers,
+                                      renderResolution,
+                                      jitter,
+                                      wallTimeDelta,
+                                      drawInfo.cameraNear,
+                                      drawInfo.cameraFar,
+                                      drawInfo.fovYRadians,
+                                      resetUpscalerForFrame || drawInfo.presentPrevFrame,
+                                      uniform->GetData()->view,
+                                      uniform->GetData()->projection,
+                                      uniform->GetData()->invView,
+                                      frameId );
     }
 
     if( !drawInfo.disableRasterization )
@@ -861,13 +840,15 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
                                      renderResolution.UpscaledHeight() );
     }
 
-    bool crtActive = false;
+    bool wipeActive = false;
+    bool crtActive  = false;
     {
         const auto& postef = AccessParams< RgDrawFramePostEffectsParams >( drawInfo );
 
         if( effectWipe->Setup( args, postef.pWipe, swapchain, frameId ) )
         {
-            accum = effectWipe->Apply( args, blueNoise, accum );
+            wipeActive = true;
+            accum      = effectWipe->Apply( args, blueNoise, accum );
         }
         crtActive = postef.pCRT != nullptr && postef.pCRT->isActive;
         if( crtActive )
@@ -875,6 +856,18 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
             effectCrtDecode->Setup( args );
             accum = effectCrtDecode->Apply( args, accum );
         }
+    }
+
+    if( fgReadyThisFrame )
+    {
+        activeFrameGen->ConfigureFrame( swapchain->GetHandle(),
+                                        frameIndex,
+                                        renderResolution.UpscaledWidth(),
+                                        renderResolution.UpscaledHeight(),
+                                        frameId,
+                                        fgActiveThisFrame,
+                                        frameGenNumGenerated,
+                                        capturedHudless && !wipeActive && !crtActive );
     }
 
     if( !drawInfo.presentPrevFrame && !crtActive &&
@@ -897,17 +890,30 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
 
 void RTGL1::VulkanDevice::EndFrame( VkCommandBuffer cmd )
 {
-    uint32_t             frameIndex    = currentFrameState.GetFrameIndex();
-    VkSemaphore          waitSemaphore = currentFrameState.GetSemaphoreForWaitAndRemove();
-    VkPipelineStageFlags waitStage     = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    uint32_t             frameIndex              = currentFrameState.GetFrameIndex();
+    VkSemaphore          waitSemaphore           = currentFrameState.GetSemaphoreForWaitAndRemove();
+    VkPipelineStageFlags waitStage               = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    VkSemaphore          renderFinishedSemaphore = swapchain->GetCurrentRenderFinishedSemaphore();
+
+    if( activeFrameGen &&
+        swapchain->GetActiveFrameGeneratorHooks() == activeFrameGen->GetSwapchainHooks() )
+    {
+        activeFrameGen->OnBeforeSubmit( frameId );
+    }
 
     cmdManager->Submit( cmd,
                         &waitSemaphore,
                         &waitStage,
                         1,
-                        &renderFinishedSemaphores[ frameIndex ],
+                        &renderFinishedSemaphore,
                         1,
                         frameFences[ frameIndex ] );
+
+    if( activeFrameGen &&
+        swapchain->GetActiveFrameGeneratorHooks() == activeFrameGen->GetSwapchainHooks() )
+    {
+        activeFrameGen->OnAfterSubmit( frameId );
+    }
 
     VkSwapchainKHR mainSwapchainHandle = swapchain->GetHandle();
     uint32_t       mainImageIndex      = swapchain->GetCurrentImageIndex();
@@ -916,7 +922,7 @@ void RTGL1::VulkanDevice::EndFrame( VkCommandBuffer cmd )
     VkPresentInfoKHR presentInfo = {
         .sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores    = &renderFinishedSemaphores[ frameIndex ],
+        .pWaitSemaphores    = &renderFinishedSemaphore,
         .swapchainCount     = 1,
         .pSwapchains        = &mainSwapchainHandle,
         .pImageIndices      = &mainImageIndex,
@@ -992,6 +998,19 @@ void RTGL1::VulkanDevice::DrawFrame( const RgDrawFrameInfo* pOriginalInfo )
 
     VkCommandBuffer cmd = currentFrameState.GetCmdBuffer();
 
+    const auto nowWall = std::chrono::steady_clock::now();
+    if( hasLastWallTime )
+    {
+        wallTimeDelta = std::clamp< double >(
+            std::chrono::duration< double >( nowWall - lastWallTime ).count(), 0.0005, 0.25 );
+    }
+    else
+    {
+        wallTimeDelta   = 1.0 / 60.0;
+        hasLastWallTime = true;
+    }
+    lastWallTime = nowWall;
+
     if( previousFrameTime < 0.0 || currentFrameTime <= 0.0 )
     {
         previousFrameTime = info.currentTime - ( 1.0 / 60.0 );
@@ -1026,18 +1045,21 @@ void RTGL1::VulkanDevice::DrawFrame( const RgDrawFrameInfo* pOriginalInfo )
     }
 #endif
 
+    bool renderedFrame = false;
     if( renderResolution.Width() > 0 && renderResolution.Height() > 0 )
     {
         FillUniform( uniform->GetData(), info );
         Render( cmd, info );
-
-        // FSR3 frame generation requires the frame ID to increment by exactly one
-        // per rendered frame, so skipped frames must not advance it
-        frameId++;
+        renderedFrame = true;
     }
 
     EndFrame( cmd );
     currentFrameState.OnEndFrame();
+
+    if( renderedFrame )
+    {
+        frameId++;
+    }
 
     // process in next frame
     vsync = info.vsync;
@@ -1501,14 +1523,33 @@ bool RTGL1::VulkanDevice::IsUpscaleTechniqueAvailable( RgRenderUpscaleTechnique 
     }
 }
 
+RTGL1::IFrameGenerator* RTGL1::VulkanDevice::SelectFrameGenerator( bool wantFg,
+                                                                   bool wantDlss ) const
+{
+    if( !wantFg )
+    {
+        return nullptr;
+    }
+    if( wantDlss )
+    {
+        return ( dlssgFrameGen && dlssgFrameGen->IsAvailable() ) ? dlssgFrameGen.get() : nullptr;
+    }
+    return ( fsr3FrameGen && fsr3FrameGen->IsAvailable() ) ? fsr3FrameGen.get() : nullptr;
+}
+
 bool RTGL1::VulkanDevice::IsFrameGenerationAvailable() const
 {
-    return frameGenerator && frameGenerator->IsAvailable();
+    return fsr3FrameGen && fsr3FrameGen->IsAvailable();
 }
 
 bool RTGL1::VulkanDevice::IsDlssgAvailable() const
 {
-    return nvDlss && nvDlss->IsDlssgAvailable();
+    return dlssgFrameGen && dlssgFrameGen->IsAvailable();
+}
+
+uint32_t RTGL1::VulkanDevice::GetDlssgMaxGeneratedFrames() const
+{
+    return dlssgFrameGen ? dlssgFrameGen->GetMaxGeneratedFrames() : 0;
 }
 
 bool RTGL1::VulkanDevice::IsExportActive() const

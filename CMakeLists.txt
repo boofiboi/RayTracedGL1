@@ -86,7 +86,8 @@ set(Sources
     "Source/DecalManager.cpp"
     "Source/EffectBase.cpp"
     "Source/LightGrid.cpp"
-    "Source/FrameGeneratorFSR3.cpp"
+    "Source/FSR3FrameGeneration.cpp"
+    "Source/DLSSGFrameGeneration.cpp"
     "Source/Stb/stb_image.cpp"
     "Source/Stb/stb_image_write.cpp"
     "Source/ImageLoaderDev.cpp"
@@ -309,6 +310,20 @@ target_link_libraries(RayTracedGL1 PUBLIC Vulkan)
 target_include_directories(RayTracedGL1 PUBLIC "Include")
 
 # FSR3 / FSR4
+if (WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/External/Streamline/include")
+    target_include_directories(RayTracedGL1 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source/External/Streamline/include")
+    set(SL_BIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/External/Streamline/bin/x64")
+    if (EXISTS "${SL_BIN_DIR}/sl.interposer.dll")
+        add_custom_command(TARGET RayTracedGL1 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/sl.interposer.dll" "$<TARGET_FILE_DIR:RayTracedGL1>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/sl.common.dll" "$<TARGET_FILE_DIR:RayTracedGL1>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/sl.dlss_g.dll" "$<TARGET_FILE_DIR:RayTracedGL1>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/sl.reflex.dll" "$<TARGET_FILE_DIR:RayTracedGL1>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/sl.pcl.dll" "$<TARGET_FILE_DIR:RayTracedGL1>"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SL_BIN_DIR}/NvLowLatencyVk.dll" "$<TARGET_FILE_DIR:RayTracedGL1>")
+    endif()
+endif()
+
 if (RG_WITH_AMD_FSR3)
     message(STATUS "RG_WITH_AMD_FSR3 enabled")
     add_definitions(-DRG_USE_AMD_FSR3)

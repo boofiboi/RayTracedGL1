@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include "FrameGenerator.h"
 
 namespace RTGL1
@@ -8,21 +10,23 @@ namespace RTGL1
 class MemoryAllocator;
 class Queues;
 
-class FrameGeneratorFSR3 : public IFrameGenerator, public IFrameGeneratorSwapchain
+class FSR3FrameGeneration
+    : public IFrameGenerator
+    , public IFrameGeneratorSwapchain
 {
 public:
-    FrameGeneratorFSR3( VkDevice                           device,
-                        VkPhysicalDevice                   physDevice,
-                        std::shared_ptr< MemoryAllocator > allocator,
-                        std::shared_ptr< Queues >          queues,
-                        VkFormat                           backBufferFormat,
-                        float                              worldScale = 1.0f );
-    ~FrameGeneratorFSR3() override;
+    FSR3FrameGeneration( VkDevice                           device,
+                         VkPhysicalDevice                   physDevice,
+                         std::shared_ptr< MemoryAllocator > allocator,
+                         std::shared_ptr< Queues >          queues,
+                         VkFormat                           backBufferFormat,
+                         float                              worldScale );
+    ~FSR3FrameGeneration() override;
 
-    FrameGeneratorFSR3( const FrameGeneratorFSR3& other )                = delete;
-    FrameGeneratorFSR3( FrameGeneratorFSR3&& other ) noexcept            = delete;
-    FrameGeneratorFSR3& operator=( const FrameGeneratorFSR3& other )     = delete;
-    FrameGeneratorFSR3& operator=( FrameGeneratorFSR3&& other ) noexcept = delete;
+    FSR3FrameGeneration( const FSR3FrameGeneration& )                = delete;
+    FSR3FrameGeneration( FSR3FrameGeneration&& ) noexcept            = delete;
+    FSR3FrameGeneration& operator=( const FSR3FrameGeneration& )     = delete;
+    FSR3FrameGeneration& operator=( FSR3FrameGeneration&& ) noexcept = delete;
 
     bool                      IsAvailable() const override;
     IFrameGeneratorSwapchain* GetSwapchainHooks() override;
@@ -40,6 +44,8 @@ public:
                        float                                  fovVerticalRad,
                        bool                                   resetAccumulation,
                        const float*                           pView,
+                       const float*                           pProjection,
+                       const float*                           pInvView,
                        uint32_t                               frameId ) override;
 
     void CaptureHudless( VkCommandBuffer cmd,
@@ -48,20 +54,23 @@ public:
                          uint32_t        width,
                          uint32_t        height ) override;
 
-    void SetDlss( std::shared_ptr< class DLSS > dlss ) override;
-
     void ConfigureFrame( VkSwapchainKHR swapchain,
                          uint32_t       frameIndex,
                          uint32_t       width,
                          uint32_t       height,
                          uint32_t       frameId,
                          bool           frameGenEnabled,
-                         bool           useDlssG = false ) override;
+                         uint32_t       numFramesToGenerate,
+                         bool           hudlessValid ) override;
 
-    bool     IsActive() const override;
+    bool                  IsActive() const override;
+    VkImageLayout         GetPresentImageLayout() const override;
+    VkAccessFlags         GetPresentImageAccessMask() const override;
+    VkPipelineStageFlags2 GetPresentImageStageMask() const override;
+
     VkResult CreateSwapchain( const VkSwapchainCreateInfoKHR& createInfo,
                               VkSwapchainKHR*                 outSwapchain ) override;
-    void     DestroySwapchain( VkSwapchainKHR swapchain ) override;
+    void     DestroySwapchain( VkSwapchainKHR swapchain, bool isRecreating ) override;
     VkResult AcquireNextImage( VkDevice       device,
                                VkSwapchainKHR swapchain,
                                uint64_t       timeout,

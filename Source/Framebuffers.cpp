@@ -220,7 +220,7 @@ bool RTGL1::Framebuffers::PrepareForSize( ResolutionState resolutionState )
         return false;
     }
 
-    vkDeviceWaitIdle( device );
+    cmdManager->WaitDeviceIdle();
 
     DestroyImages();
     CreateImages( resolutionState );

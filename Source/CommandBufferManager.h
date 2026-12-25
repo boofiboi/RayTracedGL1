@@ -75,6 +75,7 @@ public:
     void                  WaitTransferIdle();
     void                  WaitDeviceIdle();
     void                  SetPreWaitIdleCallback( std::function< void() > callback );
+    void                  SetDeviceWaitIdleCallback( std::function< void() > callback );
 
 private:
     struct AllocatedCmds
@@ -102,6 +103,7 @@ private:
 
     std::shared_ptr< Queues >                      queues;
     std::function< void() >                        preWaitIdle;
+    std::function< void() >                        deviceWaitIdle;
 };
 
 }

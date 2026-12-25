@@ -1,24 +1,4 @@
-// Copyright (c) 2022 Sultim Tsyrendashiev
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
-#include "FrameGeneratorFSR3.h"
+#include "FSR3FrameGeneration.h"
 
 #ifdef RG_USE_AMD_FSR3
 
@@ -43,7 +23,6 @@
     #include <ffx_api/vk/ffx_api_vk.h>
 #endif
 
-#include "DLSS.h"
 #include "MemoryAllocator.h"
 #include "Queues.h"
 #include "RenderResolutionHelper.h"
@@ -51,6 +30,36 @@
 
 namespace
 {
+std::mutex g_ffxAliasedSubmitMutex;
+VkQueue    g_ffxAliasedGameQueue    = VK_NULL_HANDLE;
+VkQueue    g_ffxAliasedComputeQueue = VK_NULL_HANDLE;
+VkQueue    g_ffxAliasedPresentQueue = VK_NULL_HANDLE;
+VkQueue    g_ffxAliasedAcquireQueue = VK_NULL_HANDLE;
+
+VkResult SubmitAliasedGameQueue( uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence )
+{
+    std::lock_guard< std::mutex > lock( g_ffxAliasedSubmitMutex );
+    return vkQueueSubmit( g_ffxAliasedGameQueue, submitCount, pSubmits, fence );
+}
+
+VkResult SubmitAliasedComputeQueue( uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence )
+{
+    std::lock_guard< std::mutex > lock( g_ffxAliasedSubmitMutex );
+    return vkQueueSubmit( g_ffxAliasedComputeQueue, submitCount, pSubmits, fence );
+}
+
+VkResult SubmitAliasedPresentQueue( uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence )
+{
+    std::lock_guard< std::mutex > lock( g_ffxAliasedSubmitMutex );
+    return vkQueueSubmit( g_ffxAliasedPresentQueue, submitCount, pSubmits, fence );
+}
+
+VkResult SubmitAliasedAcquireQueue( uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence )
+{
+    std::lock_guard< std::mutex > lock( g_ffxAliasedSubmitMutex );
+    return vkQueueSubmit( g_ffxAliasedAcquireQueue, submitCount, pSubmits, fence );
+}
+
 void BarrierDepthAndMotion( VkCommandBuffer cmd,
                             VkImage         depthImage,
                             VkImage         motionImage,
@@ -102,7 +111,9 @@ void BarrierDepthAndMotion( VkCommandBuffer cmd,
     RTGL1::svkCmdPipelineBarrier2KHR( cmd, &dep );
 }
 
-using CreateContextFn = ffxReturnCode_t ( * )( ffxContext*, ffxCreateContextDescHeader*, const ffxAllocationCallbacks* );
+using CreateContextFn = ffxReturnCode_t ( * )( ffxContext*,
+                                               ffxCreateContextDescHeader*,
+                                               const ffxAllocationCallbacks* );
 
 ffxReturnCode_t SafeCreateFfxContext( CreateContextFn             createFn,
                                       ffxContext*                 context,
@@ -127,7 +138,7 @@ ffxReturnCode_t SafeCreateFfxContext( CreateContextFn             createFn,
 }
 }
 
-struct RTGL1::FrameGeneratorFSR3::Impl
+struct RTGL1::FSR3FrameGeneration::Impl
 {
     static constexpr uint32_t HUDLESS_IMAGE_COUNT = 4;
 
@@ -137,6 +148,7 @@ struct RTGL1::FrameGeneratorFSR3::Impl
     std::shared_ptr< Queues >          queues;
     VkFormat                           backBufferFormat{ VK_FORMAT_UNDEFINED };
     float                              viewSpaceToMeters{ 1.0f };
+    bool                               allowAsyncCompute{ false };
 
 #ifdef _WIN32
     HMODULE                            loaderModule{ nullptr };
@@ -167,23 +179,9 @@ struct RTGL1::FrameGeneratorFSR3::Impl
     uint32_t                           currentHudlessIndex{ 0 };
     uint32_t                           lastCapturedHudlessIndex{ 0 };
 
-    std::shared_ptr< class DLSS >      dlss;
-    bool                               isDlssGActive{ false };
     bool                               prevFrameGenEnabled{ false };
-
-    VkImage                            savedDepthImage{ VK_NULL_HANDLE };
-    VkImageView                        savedDepthView{ VK_NULL_HANDLE };
-    VkImage                            savedMotionImage{ VK_NULL_HANDLE };
-    VkImageView                        savedMotionView{ VK_NULL_HANDLE };
-    float                              savedViewMatrix[ 16 ]{};
-    float                              savedCameraNear{ 0.0f };
-    float                              savedCameraFar{ 0.0f };
-    float                              savedFovVerticalRad{ 0.0f };
-    uint32_t                           currentWidth{ 0 };
-    uint32_t                           currentHeight{ 0 };
-    uint32_t                           savedRenderWidth{ 0 };
-    uint32_t                           savedRenderHeight{ 0 };
-    uint32_t                           currentFrameIndex{ 0 };
+    uint32_t                           lastDisplayWidth{ 0 };
+    uint32_t                           lastDisplayHeight{ 0 };
 
     ffxReturnCode_t CreateContextCall( ffxContext* ctx, ffxCreateContextDescHeader* hdr ) const
     {
@@ -244,8 +242,10 @@ struct RTGL1::FrameGeneratorFSR3::Impl
         cfg.frameGenerationCallback         = nullptr;
         cfg.HUDLessColor                    = FfxApiResource{};
         cfg.frameGenerationEnabled          = false;
+        cfg.allowAsyncWorkloads             = allowAsyncCompute;
 
         ConfigureCall( &fgContext, &cfg.header );
+        prevFrameGenEnabled = false;
     }
 
     void WaitForPresentsNoLock()
@@ -253,12 +253,6 @@ struct RTGL1::FrameGeneratorFSR3::Impl
         if( swapchainContext == nullptr || !swapchainHandleAlive )
         {
             return;
-        }
-
-        if( prevFrameGenEnabled )
-        {
-            DisableFgLocked( currentSwapchain );
-            prevFrameGenEnabled = false;
         }
 
         ffxDispatchDescFrameGenerationSwapChainWaitForPresentsVK waitDesc = {};
@@ -271,9 +265,42 @@ struct RTGL1::FrameGeneratorFSR3::Impl
         if( fgContext )
         {
             DisableFgLocked( swapchainHandleAlive ? currentSwapchain : VK_NULL_HANDLE );
+            WaitForPresentsNoLock();
             DestroyContextCall( &fgContext );
             fgContext = nullptr;
         }
+    }
+
+    void DestroySwapchainContextFullLocked( VkSwapchainKHR swapchain )
+    {
+        if( swapchainContext == nullptr )
+        {
+            return;
+        }
+
+        DisableFgLocked( swapchain );
+        WaitForPresentsNoLock();
+
+#ifdef _WIN32
+        auto destroyFn = pfnDestroySwapchainFFX;
+        DestroyContextCall( &swapchainContext );
+        swapchainContext = nullptr;
+        if( destroyFn != nullptr && swapchain != VK_NULL_HANDLE )
+        {
+            destroyFn( device, swapchain, nullptr, reinterpret_cast< void* >( swapchain ) );
+        }
+#else
+        DestroyContextCall( &swapchainContext );
+        swapchainContext = nullptr;
+#endif
+
+        pfnCreateSwapchainFFX  = nullptr;
+        pfnDestroySwapchainFFX = nullptr;
+        pfnGetSwapchainImages  = nullptr;
+        pfnAcquireNextImage    = nullptr;
+        pfnQueuePresent        = nullptr;
+        swapchainHandleAlive   = false;
+        currentSwapchain       = VK_NULL_HANDLE;
     }
 
     void DestroyHudlessImages()
@@ -302,28 +329,30 @@ struct RTGL1::FrameGeneratorFSR3::Impl
     {
         DestroyHudlessImages();
 
-        const uint32_t graphicsFamily = queues->GetIndexGraphics();
-        const uint32_t computeFamily  = queues->GetIndexCompute();
+        const uint32_t graphicsFamily     = queues->GetIndexGraphics();
+        const uint32_t computeFamily      = queues->GetIndexCompute();
         const uint32_t queueFamilies[ 2 ] = { graphicsFamily, computeFamily };
         const bool     useConcurrent      = graphicsFamily != computeFamily;
 
         for( uint32_t i = 0; i < HUDLESS_IMAGE_COUNT; i++ )
         {
             VkImageCreateInfo imageInfo = {
-                .sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                .imageType     = VK_IMAGE_TYPE_2D,
-                .format        = backBufferFormat,
-                .extent        = { width, height, 1 },
-                .mipLevels     = 1,
-                .arrayLayers   = 1,
-                .samples       = VK_SAMPLE_COUNT_1_BIT,
-                .tiling        = VK_IMAGE_TILING_OPTIMAL,
-                .usage         = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                                 VK_IMAGE_USAGE_SAMPLED_BIT,
-                .sharingMode   = useConcurrent ? VK_SHARING_MODE_CONCURRENT : VK_SHARING_MODE_EXCLUSIVE,
+                .sType                 = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                .imageType             = VK_IMAGE_TYPE_2D,
+                .format                = backBufferFormat,
+                .extent                = { width, height, 1 },
+                .mipLevels             = 1,
+                .arrayLayers           = 1,
+                .samples               = VK_SAMPLE_COUNT_1_BIT,
+                .tiling                = VK_IMAGE_TILING_OPTIMAL,
+                .usage                 = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                         VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                         VK_IMAGE_USAGE_SAMPLED_BIT,
+                .sharingMode           = useConcurrent ? VK_SHARING_MODE_CONCURRENT
+                                                       : VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = useConcurrent ? 2u : 0u,
                 .pQueueFamilyIndices   = useConcurrent ? queueFamilies : nullptr,
-                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .initialLayout         = VK_IMAGE_LAYOUT_UNDEFINED,
             };
 
             VkResult r = vkCreateImage( device, &imageInfo, nullptr, &hudlessImages[ i ] );
@@ -341,10 +370,10 @@ struct RTGL1::FrameGeneratorFSR3::Impl
             VK_CHECKERROR( r );
 
             VkImageViewCreateInfo viewInfo = {
-                .sType    = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                .image    = hudlessImages[ i ],
-                .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                .format   = backBufferFormat,
+                .sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image            = hudlessImages[ i ],
+                .viewType         = VK_IMAGE_VIEW_TYPE_2D,
+                .format           = backBufferFormat,
                 .subresourceRange = {
                     .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
                     .baseMipLevel   = 0,
@@ -403,7 +432,7 @@ struct RTGL1::FrameGeneratorFSR3::Impl
         ffxCreateContextDescFrameGeneration createFg = {};
         createFg.header.type      = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
         createFg.header.pNext     = &hudlessDesc.header;
-        createFg.flags            = 0;
+        createFg.flags            = allowAsyncCompute ? FFX_FRAMEGENERATION_ENABLE_ASYNC_WORKLOAD_SUPPORT : 0;
 #ifndef NDEBUG
         createFg.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
 #endif
@@ -432,22 +461,24 @@ struct RTGL1::FrameGeneratorFSR3::Impl
         providerVer.header.type                = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
         if( QueryCall( &fgContext, &providerVer.header ) == FFX_API_RETURN_OK )
         {
-            debug::Info( "FSR3 FG: active frame generation provider '{}' (0x{:016X})",
+            debug::Info( "FSR3 FG: active frame generation provider '{}' (0x{:016X}), async={}",
                          providerVer.versionName ? providerVer.versionName : "unknown",
-                         providerVer.versionId );
+                         providerVer.versionId,
+                         allowAsyncCompute ? "on" : "off" );
         }
 #else
-        debug::Info( "FSR3 FG: frame generation context created" );
+        debug::Info( "FSR3 FG: frame generation context created, async={}",
+                     allowAsyncCompute ? "on" : "off" );
 #endif
     }
 };
 
-RTGL1::FrameGeneratorFSR3::FrameGeneratorFSR3( VkDevice                           _device,
-                                               VkPhysicalDevice                   _physDevice,
-                                               std::shared_ptr< MemoryAllocator > _allocator,
-                                               std::shared_ptr< Queues >          _queues,
-                                               VkFormat                           _backBufferFormat,
-                                               float                              _worldScale )
+RTGL1::FSR3FrameGeneration::FSR3FrameGeneration( VkDevice                           _device,
+                                                 VkPhysicalDevice                   _physDevice,
+                                                 std::shared_ptr< MemoryAllocator > _allocator,
+                                                 std::shared_ptr< Queues >          _queues,
+                                                 VkFormat                           _backBufferFormat,
+                                                 float                              _worldScale )
     : impl( std::make_unique< Impl >() )
 {
     impl->device            = _device;
@@ -456,6 +487,7 @@ RTGL1::FrameGeneratorFSR3::FrameGeneratorFSR3( VkDevice                         
     impl->queues            = std::move( _queues );
     impl->backBufferFormat  = _backBufferFormat;
     impl->viewSpaceToMeters = _worldScale > 0.0f ? _worldScale : 1.0f;
+    impl->allowAsyncCompute = impl->queues->HasDedicatedCompute();
 
 #ifdef _WIN32
     if( !LoadFfxApiFunctions( L"amd_fidelityfx_framegeneration_vk.dll",
@@ -515,12 +547,7 @@ RTGL1::FrameGeneratorFSR3::FrameGeneratorFSR3( VkDevice                         
 #endif
 }
 
-void RTGL1::FrameGeneratorFSR3::SetDlss( std::shared_ptr< DLSS > _dlss )
-{
-    impl->dlss = std::move( _dlss );
-}
-
-RTGL1::FrameGeneratorFSR3::~FrameGeneratorFSR3()
+RTGL1::FSR3FrameGeneration::~FSR3FrameGeneration()
 {
     if( !impl )
     {
@@ -529,14 +556,8 @@ RTGL1::FrameGeneratorFSR3::~FrameGeneratorFSR3()
 
     {
         std::lock_guard< std::mutex > lock( impl->fgMutex );
-        impl->WaitForPresentsNoLock();
         impl->DestroyFgContextLocked();
-
-        if( impl->swapchainContext )
-        {
-            impl->DestroyContextCall( &impl->swapchainContext );
-            impl->swapchainContext = nullptr;
-        }
+        impl->DestroySwapchainContextFullLocked( impl->currentSwapchain );
     }
 
     impl->DestroyHudlessImages();
@@ -550,7 +571,7 @@ RTGL1::FrameGeneratorFSR3::~FrameGeneratorFSR3()
 #endif
 }
 
-bool RTGL1::FrameGeneratorFSR3::IsAvailable() const
+bool RTGL1::FSR3FrameGeneration::IsAvailable() const
 {
 #ifdef _WIN32
     if( !impl->loaderAvailable )
@@ -561,34 +582,63 @@ bool RTGL1::FrameGeneratorFSR3::IsAvailable() const
     return !impl->fgContextFailed && !impl->swapchainContextFailed;
 }
 
-RTGL1::IFrameGeneratorSwapchain* RTGL1::FrameGeneratorFSR3::GetSwapchainHooks()
+RTGL1::IFrameGeneratorSwapchain* RTGL1::FSR3FrameGeneration::GetSwapchainHooks()
 {
     return this;
 }
 
-bool RTGL1::FrameGeneratorFSR3::IsActive() const
+bool RTGL1::FSR3FrameGeneration::IsActive() const
 {
     return impl->swapchainContext != nullptr && impl->swapchainHandleAlive;
 }
 
-void RTGL1::FrameGeneratorFSR3::OnFramebuffersSizeChange( const ResolutionState& resolutionState )
+VkImageLayout RTGL1::FSR3FrameGeneration::GetPresentImageLayout() const
 {
-    if( resolutionState.upscaledWidth == 0 || resolutionState.upscaledHeight == 0 )
+    return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+}
+
+VkAccessFlags RTGL1::FSR3FrameGeneration::GetPresentImageAccessMask() const
+{
+    return VK_ACCESS_SHADER_READ_BIT;
+}
+
+VkPipelineStageFlags2 RTGL1::FSR3FrameGeneration::GetPresentImageStageMask() const
+{
+    return VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+}
+
+void RTGL1::FSR3FrameGeneration::OnFramebuffersSizeChange( const ResolutionState& resolutionState )
+{
+    if( !IsActive() || resolutionState.upscaledWidth == 0 || resolutionState.upscaledHeight == 0 )
     {
         return;
     }
 
     std::lock_guard< std::mutex > lock( impl->fgMutex );
+
+    if( impl->lastDisplayWidth == resolutionState.upscaledWidth &&
+        impl->lastDisplayHeight == resolutionState.upscaledHeight &&
+        impl->fgContext != nullptr )
+    {
+        return;
+    }
+
     impl->WaitForPresentsNoLock();
     vkDeviceWaitIdle( impl->device );
 
     impl->DestroyFgContextLocked();
     impl->CreateHudlessImages( resolutionState.upscaledWidth, resolutionState.upscaledHeight );
     impl->CreateFgContextLocked( resolutionState.upscaledWidth, resolutionState.upscaledHeight );
+
+    if( impl->fgContext != nullptr )
+    {
+        impl->lastDisplayWidth  = resolutionState.upscaledWidth;
+        impl->lastDisplayHeight = resolutionState.upscaledHeight;
+    }
 }
 
-VkResult RTGL1::FrameGeneratorFSR3::CreateSwapchain( const VkSwapchainCreateInfoKHR& createInfo,
-                                                     VkSwapchainKHR* outSwapchain )
+VkResult RTGL1::FSR3FrameGeneration::CreateSwapchain( const VkSwapchainCreateInfoKHR& createInfo,
+                                                      VkSwapchainKHR*                 outSwapchain )
 {
 #ifdef _WIN32
     if( !impl->loaderAvailable )
@@ -603,78 +653,65 @@ VkResult RTGL1::FrameGeneratorFSR3::CreateSwapchain( const VkSwapchainCreateInfo
 
     std::lock_guard< std::mutex > lock( impl->fgMutex );
 
-    if( impl->swapchainContext != nullptr )
+    if( impl->swapchainContext != nullptr && impl->pfnCreateSwapchainFFX != nullptr )
     {
-        if( impl->pfnCreateSwapchainFFX == nullptr )
-        {
-            return VK_ERROR_INITIALIZATION_FAILED;
-        }
-
         VkSwapchainCreateInfoKHR ci = createInfo;
         ci.oldSwapchain             = VK_NULL_HANDLE;
 
+#ifdef _WIN32
+        void* recreateCtx = reinterpret_cast< void* >( impl->currentSwapchain );
+#else
+        void* recreateCtx = static_cast< void* >( impl->swapchainContext );
+#endif
         VkResult r = impl->pfnCreateSwapchainFFX(
-            impl->device, &ci, nullptr, outSwapchain, static_cast< void* >( impl->swapchainContext ) );
-        impl->swapchainHandleAlive = ( r == VK_SUCCESS );
-        impl->currentSwapchain     = ( r == VK_SUCCESS ) ? *outSwapchain : VK_NULL_HANDLE;
-        return r;
-    }
+            impl->device, &ci, nullptr, outSwapchain, recreateCtx );
+        if( r == VK_SUCCESS && *outSwapchain != VK_NULL_HANDLE )
+        {
+            impl->swapchainHandleAlive = true;
+            impl->currentSwapchain     = *outSwapchain;
+            impl->pendingReset.store( true );
 
-    ffxCreateContextDescFrameGenerationSwapChainModeVK modeDesc = {};
-    modeDesc.header.type           = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_MODE_VK;
-    modeDesc.composeOnPresentQueue = false;
+            if( impl->fgContext == nullptr ||
+                impl->lastDisplayWidth != createInfo.imageExtent.width ||
+                impl->lastDisplayHeight != createInfo.imageExtent.height )
+            {
+                impl->DestroyFgContextLocked();
+                impl->CreateHudlessImages( createInfo.imageExtent.width,
+                                           createInfo.imageExtent.height );
+                impl->CreateFgContextLocked( createInfo.imageExtent.width,
+                                             createInfo.imageExtent.height );
+                if( impl->fgContext != nullptr )
+                {
+                    impl->lastDisplayWidth  = createInfo.imageExtent.width;
+                    impl->lastDisplayHeight = createInfo.imageExtent.height;
+                }
+            }
+            return VK_SUCCESS;
+        }
+
+        impl->DestroySwapchainContextFullLocked( impl->currentSwapchain );
+    }
 
 #ifdef _WIN32
     ffxCreateContextDescFrameGenerationSwapChainVersionVK scVersionDesc = {};
-    scVersionDesc.header.type  = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_VK;
-    scVersionDesc.header.pNext = &modeDesc.header;
-    scVersionDesc.version      = FFX_FRAMEGENERATION_SWAPCHAIN_VK_VERSION;
-
-    uint64_t                swapchainProviderId = 0;
-    VkDeviceContext         vkDevCtx            = {
-        .vkDevice         = impl->device,
-        .vkPhysicalDevice = impl->physDevice,
-        .vkDeviceProcAddr = vkGetDeviceProcAddr,
-    };
-    uint64_t                scVersionCount = 0;
-    ffxQueryDescGetVersions scVersionQuery = {};
-    scVersionQuery.header.type             = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
-    scVersionQuery.createDescType          = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
-    scVersionQuery.device                  = &vkDevCtx;
-    scVersionQuery.outputCount             = &scVersionCount;
-    if( impl->QueryCall( nullptr, &scVersionQuery.header ) == FFX_API_RETURN_OK && scVersionCount > 0 )
-    {
-        std::vector< uint64_t >    scVersionIds( scVersionCount );
-        std::vector< const char* > scVersionNames( scVersionCount );
-        scVersionQuery.versionIds   = scVersionIds.data();
-        scVersionQuery.versionNames = scVersionNames.data();
-        if( impl->QueryCall( nullptr, &scVersionQuery.header ) == FFX_API_RETURN_OK )
-        {
-            for( uint64_t i = 0; i < scVersionCount; i++ )
-            {
-                if( ( scVersionIds[ i ] & 0x80000000ULL ) == 0 &&
-                    ( swapchainProviderId == 0 ||
-                      ( scVersionIds[ i ] & 0x7FFFFFFFULL ) > ( swapchainProviderId & 0x7FFFFFFFULL ) ) )
-                {
-                    swapchainProviderId = scVersionIds[ i ];
-                }
-            }
-        }
-    }
-
-    ffxOverrideVersion scVersionOverride = {};
-    scVersionOverride.header.type        = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
-    scVersionOverride.header.pNext       = &scVersionDesc.header;
-    scVersionOverride.versionId          = swapchainProviderId;
+    scVersionDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_VK;
+    scVersionDesc.version     = FFX_FRAMEGENERATION_SWAPCHAIN_VK_VERSION;
 #endif
+
+    const bool needAliasedSubmit =
+        impl->queues->IsPresentQueueAliased() || impl->queues->IsAcquireQueueAliased();
+    if( needAliasedSubmit )
+    {
+        g_ffxAliasedGameQueue    = impl->queues->GetGraphics();
+        g_ffxAliasedComputeQueue = impl->queues->GetCompute();
+        g_ffxAliasedPresentQueue = impl->queues->GetPresentQueue();
+        g_ffxAliasedAcquireQueue = impl->queues->GetImageAcquireQueue();
+    }
 
     ffxCreateContextDescFrameGenerationSwapChainVK createDesc = {};
     createDesc.header.type             = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
 #ifdef _WIN32
-    createDesc.header.pNext =
-        swapchainProviderId ? &scVersionOverride.header : &scVersionDesc.header;
-#else
-    createDesc.header.pNext            = &modeDesc.header;
+    createDesc.header.pNext            = &scVersionDesc.header;
 #endif
     createDesc.physicalDevice          = impl->physDevice;
     createDesc.device                  = impl->device;
@@ -682,12 +719,26 @@ VkResult RTGL1::FrameGeneratorFSR3::CreateSwapchain( const VkSwapchainCreateInfo
     createDesc.createInfo              = createInfo;
     createDesc.createInfo.oldSwapchain = VK_NULL_HANDLE;
     createDesc.allocator               = nullptr;
-    createDesc.gameQueue       = { impl->queues->GetGraphics(), impl->queues->GetIndexGraphics(), nullptr };
-    createDesc.asyncComputeQueue = { impl->queues->GetCompute(), impl->queues->GetIndexCompute(), nullptr };
-    createDesc.presentQueue    = { impl->queues->GetPresentQueue(), impl->queues->GetIndexPresent(), nullptr };
-    createDesc.imageAcquireQueue = { impl->queues->GetImageAcquireQueue(),
-                                     impl->queues->GetIndexImageAcquire(),
-                                     nullptr };
+    createDesc.gameQueue               = {
+        impl->queues->GetGraphics(),
+        impl->queues->GetIndexGraphics(),
+        needAliasedSubmit ? &SubmitAliasedGameQueue : nullptr,
+    };
+    createDesc.asyncComputeQueue       = {
+        impl->queues->GetCompute(),
+        impl->queues->GetIndexCompute(),
+        needAliasedSubmit ? &SubmitAliasedComputeQueue : nullptr,
+    };
+    createDesc.presentQueue            = {
+        impl->queues->GetPresentQueue(),
+        impl->queues->GetIndexPresent(),
+        needAliasedSubmit ? &SubmitAliasedPresentQueue : nullptr,
+    };
+    createDesc.imageAcquireQueue       = {
+        impl->queues->GetImageAcquireQueue(),
+        impl->queues->GetIndexImageAcquire(),
+        needAliasedSubmit ? &SubmitAliasedAcquireQueue : nullptr,
+    };
 
     *outSwapchain = VK_NULL_HANDLE;
 
@@ -735,70 +786,101 @@ VkResult RTGL1::FrameGeneratorFSR3::CreateSwapchain( const VkSwapchainCreateInfo
 
     impl->swapchainHandleAlive = true;
     impl->currentSwapchain     = *outSwapchain;
-    debug::Info( "FSR3 FG: swapchain context created" );
+    impl->pendingReset.store( true );
+
+    if( impl->fgContext == nullptr ||
+        impl->lastDisplayWidth != createInfo.imageExtent.width ||
+        impl->lastDisplayHeight != createInfo.imageExtent.height )
+    {
+        impl->DestroyFgContextLocked();
+        impl->CreateHudlessImages( createInfo.imageExtent.width, createInfo.imageExtent.height );
+        impl->CreateFgContextLocked( createInfo.imageExtent.width, createInfo.imageExtent.height );
+        if( impl->fgContext != nullptr )
+        {
+            impl->lastDisplayWidth  = createInfo.imageExtent.width;
+            impl->lastDisplayHeight = createInfo.imageExtent.height;
+        }
+    }
+
+#ifdef _WIN32
+    ffxQueryGetProviderVersion scProviderVer = {};
+    scProviderVer.header.type                = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    if( impl->QueryCall( &impl->swapchainContext, &scProviderVer.header ) == FFX_API_RETURN_OK )
+    {
+        debug::Info( "FSR3 FG: swapchain context created, provider '{}' (0x{:016X})",
+                     scProviderVer.versionName ? scProviderVer.versionName : "unknown",
+                     scProviderVer.versionId );
+    }
+    else
+#endif
+    {
+        debug::Info( "FSR3 FG: swapchain context created" );
+    }
+
     return VK_SUCCESS;
 }
 
-void RTGL1::FrameGeneratorFSR3::DestroySwapchain( VkSwapchainKHR swapchain )
+void RTGL1::FSR3FrameGeneration::DestroySwapchain( VkSwapchainKHR swapchain, bool isRecreating )
 {
     std::lock_guard< std::mutex > lock( impl->fgMutex );
-    if( impl->swapchainContext != nullptr && impl->pfnDestroySwapchainFFX != nullptr &&
-        swapchain != VK_NULL_HANDLE )
+    if( impl->swapchainContext == nullptr || swapchain == VK_NULL_HANDLE )
+    {
+        return;
+    }
+
+    if( isRecreating )
     {
         impl->DisableFgLocked( swapchain );
         impl->WaitForPresentsNoLock();
-#ifdef _WIN32
-        impl->DestroyContextCall( &impl->swapchainContext );
-        impl->swapchainContext = nullptr;
-        impl->pfnDestroySwapchainFFX( impl->device, swapchain, nullptr, nullptr );
-#else
-        impl->pfnDestroySwapchainFFX(
-            impl->device, swapchain, nullptr, static_cast< void* >( impl->swapchainContext ) );
-        impl->DestroyContextCall( &impl->swapchainContext );
-        impl->swapchainContext = nullptr;
+#ifndef _WIN32
+        if( impl->pfnDestroySwapchainFFX != nullptr )
+        {
+            impl->pfnDestroySwapchainFFX(
+                impl->device, swapchain, nullptr, static_cast< void* >( impl->swapchainContext ) );
+        }
 #endif
-        impl->pfnCreateSwapchainFFX  = nullptr;
-        impl->pfnDestroySwapchainFFX = nullptr;
-        impl->pfnGetSwapchainImages  = nullptr;
-        impl->pfnAcquireNextImage    = nullptr;
-        impl->pfnQueuePresent        = nullptr;
-        impl->swapchainHandleAlive   = false;
-        impl->currentSwapchain       = VK_NULL_HANDLE;
+        impl->swapchainHandleAlive = false;
+        return;
     }
+
+    impl->DestroyFgContextLocked();
+    impl->DestroySwapchainContextFullLocked( swapchain );
+    impl->DestroyHudlessImages();
+    impl->lastDisplayWidth  = 0;
+    impl->lastDisplayHeight = 0;
 }
 
-VkResult RTGL1::FrameGeneratorFSR3::AcquireNextImage( VkDevice       device_,
-                                                      VkSwapchainKHR swapchain,
-                                                      uint64_t       timeout,
-                                                      VkSemaphore    semaphore,
-                                                      uint32_t*      outImageIndex )
+VkResult RTGL1::FSR3FrameGeneration::AcquireNextImage( VkDevice       device_,
+                                                       VkSwapchainKHR swapchain,
+                                                       uint64_t       timeout,
+                                                       VkSemaphore    semaphore,
+                                                       uint32_t*      outImageIndex )
 {
     return impl->pfnAcquireNextImage(
         device_, swapchain, timeout, semaphore, VK_NULL_HANDLE, outImageIndex );
 }
 
-VkResult RTGL1::FrameGeneratorFSR3::QueuePresent( VkQueue                 queue,
-                                                  const VkPresentInfoKHR& presentInfo )
+VkResult RTGL1::FSR3FrameGeneration::QueuePresent( VkQueue                 queue,
+                                                   const VkPresentInfoKHR& presentInfo )
 {
-    std::lock_guard< std::mutex > lock( impl->fgMutex );
     return impl->pfnQueuePresent( queue, &presentInfo );
 }
 
-VkResult RTGL1::FrameGeneratorFSR3::GetSwapchainImages( VkDevice       device_,
-                                                        VkSwapchainKHR swapchain,
-                                                        uint32_t*      pCount,
-                                                        VkImage*       pImages )
+VkResult RTGL1::FSR3FrameGeneration::GetSwapchainImages( VkDevice       device_,
+                                                         VkSwapchainKHR swapchain,
+                                                         uint32_t*      pCount,
+                                                         VkImage*       pImages )
 {
     return impl->pfnGetSwapchainImages( device_, swapchain, pCount, pImages );
 }
 
-void RTGL1::FrameGeneratorFSR3::WaitForPresents()
+void RTGL1::FSR3FrameGeneration::WaitForPresents()
 {
     std::lock_guard< std::mutex > lock( impl->fgMutex );
     impl->WaitForPresentsNoLock();
 }
 
-void RTGL1::FrameGeneratorFSR3::PrepareFrame(
+void RTGL1::FSR3FrameGeneration::PrepareFrame(
     VkCommandBuffer                        cmd,
     uint32_t                               frameIndex,
     const std::shared_ptr< Framebuffers >& framebuffers,
@@ -810,19 +892,22 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
     float                                  fovVerticalRad,
     bool                                   resetAccumulation,
     const float*                           pView,
+    const float*                           pProjection,
+    const float*                           pInvView,
     uint32_t                               frameId )
 {
+    ( void )pView;
+    ( void )pProjection;
+
     if( resetAccumulation )
     {
         impl->pendingReset.store( true );
     }
 
-    impl->savedCameraNear     = nearPlane;
-    impl->savedCameraFar      = farPlane;
-    impl->savedFovVerticalRad = fovVerticalRad;
-    if( pView != nullptr )
+    std::lock_guard< std::mutex > lock( impl->fgMutex );
+    if( !impl->fgContext )
     {
-        memcpy( impl->savedViewMatrix, pView, sizeof( impl->savedViewMatrix ) );
+        return;
     }
 
     using FI = FramebufferImageIndex;
@@ -833,28 +918,6 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
         FI::FB_IMAGE_INDEX_DEPTH_NDC, frameIndex, renderResolution.GetResolutionState() );
     auto [ motionImage, motionView, motionFormat, motionSz ] = framebuffers->GetImageHandles(
         FI::FB_IMAGE_INDEX_MOTION_DLSS, frameIndex, renderResolution.GetResolutionState() );
-
-    impl->savedDepthImage   = depthImage;
-    impl->savedDepthView    = depthView;
-    impl->savedMotionImage  = motionImage;
-    impl->savedMotionView   = motionView;
-    impl->savedRenderWidth  = renderResolution.Width();
-    impl->savedRenderHeight = renderResolution.Height();
-
-    if( impl->isDlssGActive && impl->dlss )
-    {
-        impl->dlss->ValidateDlssgFeature( cmd,
-                                          renderResolution.UpscaledWidth(),
-                                          renderResolution.UpscaledHeight(),
-                                          impl->backBufferFormat );
-        return;
-    }
-
-    std::lock_guard< std::mutex > lock( impl->fgMutex );
-    if( !impl->fgContext )
-    {
-        return;
-    }
 
     VkImageCreateInfo depthInfo = {
         .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -907,20 +970,20 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
     prepareDesc.viewSpaceToMetersFactor = impl->viewSpaceToMeters;
     prepareDesc.depth                   = depthRes;
     prepareDesc.motionVectors           = motionRes;
-    if( pView != nullptr )
+    if( pInvView != nullptr )
     {
-        prepareDesc.cameraRight[ 0 ]    = pView[ 0 ];
-        prepareDesc.cameraRight[ 1 ]    = pView[ 1 ];
-        prepareDesc.cameraRight[ 2 ]    = pView[ 2 ];
-        prepareDesc.cameraUp[ 0 ]       = pView[ 4 ];
-        prepareDesc.cameraUp[ 1 ]       = pView[ 5 ];
-        prepareDesc.cameraUp[ 2 ]       = pView[ 6 ];
-        prepareDesc.cameraForward[ 0 ]  = -pView[ 8 ];
-        prepareDesc.cameraForward[ 1 ]  = -pView[ 9 ];
-        prepareDesc.cameraForward[ 2 ]  = -pView[ 10 ];
-        prepareDesc.cameraPosition[ 0 ] = pView[ 12 ];
-        prepareDesc.cameraPosition[ 1 ] = pView[ 13 ];
-        prepareDesc.cameraPosition[ 2 ] = pView[ 14 ];
+        prepareDesc.cameraRight[ 0 ]    = pInvView[ 0 ];
+        prepareDesc.cameraRight[ 1 ]    = pInvView[ 1 ];
+        prepareDesc.cameraRight[ 2 ]    = pInvView[ 2 ];
+        prepareDesc.cameraUp[ 0 ]       = pInvView[ 4 ];
+        prepareDesc.cameraUp[ 1 ]       = pInvView[ 5 ];
+        prepareDesc.cameraUp[ 2 ]       = pInvView[ 6 ];
+        prepareDesc.cameraForward[ 0 ]  = -pInvView[ 8 ];
+        prepareDesc.cameraForward[ 1 ]  = -pInvView[ 9 ];
+        prepareDesc.cameraForward[ 2 ]  = -pInvView[ 10 ];
+        prepareDesc.cameraPosition[ 0 ] = pInvView[ 12 ];
+        prepareDesc.cameraPosition[ 1 ] = pInvView[ 13 ];
+        prepareDesc.cameraPosition[ 2 ] = pInvView[ 14 ];
     }
 #else
     ffxDispatchDescFrameGenerationPrepare prepareDesc = {};
@@ -932,6 +995,7 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
     prepareDesc.jitterOffset            = { -jitterOffset.data[ 0 ], -jitterOffset.data[ 1 ] };
     prepareDesc.motionVectorScale       = { float( rsState.renderWidth ), float( rsState.renderHeight ) };
     prepareDesc.frameTimeDelta          = float( timeDelta * 1000.0 );
+    prepareDesc.reset                   = resetAccumulation;
     prepareDesc.cameraNear              = nearPlane;
     prepareDesc.cameraFar               = farPlane;
     prepareDesc.cameraFovAngleVertical  = fovVerticalRad;
@@ -940,22 +1004,21 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
     prepareDesc.motionVectors           = motionRes;
 
     ffxDispatchDescFrameGenerationPrepareCameraInfo cameraInfo = {};
-    if( pView != nullptr )
+    if( pInvView != nullptr )
     {
-        cameraInfo.header.type        = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
-        cameraInfo.cameraRight[ 0 ]   = pView[ 0 ];
-        cameraInfo.cameraRight[ 1 ]   = pView[ 1 ];
-        cameraInfo.cameraRight[ 2 ]   = pView[ 2 ];
-        cameraInfo.cameraUp[ 0 ]      = pView[ 4 ];
-        cameraInfo.cameraUp[ 1 ]      = pView[ 5 ];
-        cameraInfo.cameraUp[ 2 ]      = pView[ 6 ];
-        cameraInfo.cameraForward[ 0 ] = -pView[ 8 ];
-        cameraInfo.cameraForward[ 1 ] = -pView[ 9 ];
-        cameraInfo.cameraForward[ 2 ] = -pView[ 10 ];
-
-        cameraInfo.cameraPosition[ 0 ] = pView[ 12 ];
-        cameraInfo.cameraPosition[ 1 ] = pView[ 13 ];
-        cameraInfo.cameraPosition[ 2 ] = pView[ 14 ];
+        cameraInfo.header.type         = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
+        cameraInfo.cameraRight[ 0 ]    = pInvView[ 0 ];
+        cameraInfo.cameraRight[ 1 ]    = pInvView[ 1 ];
+        cameraInfo.cameraRight[ 2 ]    = pInvView[ 2 ];
+        cameraInfo.cameraUp[ 0 ]       = pInvView[ 4 ];
+        cameraInfo.cameraUp[ 1 ]       = pInvView[ 5 ];
+        cameraInfo.cameraUp[ 2 ]       = pInvView[ 6 ];
+        cameraInfo.cameraForward[ 0 ]  = -pInvView[ 8 ];
+        cameraInfo.cameraForward[ 1 ]  = -pInvView[ 9 ];
+        cameraInfo.cameraForward[ 2 ]  = -pInvView[ 10 ];
+        cameraInfo.cameraPosition[ 0 ] = pInvView[ 12 ];
+        cameraInfo.cameraPosition[ 1 ] = pInvView[ 13 ];
+        cameraInfo.cameraPosition[ 2 ] = pInvView[ 14 ];
 
         prepareDesc.header.pNext = &cameraInfo.header;
     }
@@ -973,12 +1036,14 @@ void RTGL1::FrameGeneratorFSR3::PrepareFrame(
     }
 }
 
-void RTGL1::FrameGeneratorFSR3::CaptureHudless( VkCommandBuffer cmd,
-                                                uint32_t        frameIndex,
-                                                VkImage         srcImage,
-                                                uint32_t        width,
-                                                uint32_t        height )
+void RTGL1::FSR3FrameGeneration::CaptureHudless( VkCommandBuffer cmd,
+                                                 uint32_t        frameIndex,
+                                                 VkImage         srcImage,
+                                                 uint32_t        width,
+                                                 uint32_t        height )
 {
+    ( void )frameIndex;
+
     const uint32_t imgIdx = impl->currentHudlessIndex;
     if( impl->hudlessImages[ imgIdx ] == VK_NULL_HANDLE )
     {
@@ -1010,8 +1075,9 @@ void RTGL1::FrameGeneratorFSR3::CaptureHudless( VkCommandBuffer cmd,
 
     barriers[ 1 ] = {
         .sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-        .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT,
+        .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+        .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT |
+                         VK_ACCESS_2_TRANSFER_WRITE_BIT,
         .dstStageMask  = VK_PIPELINE_STAGE_2_BLIT_BIT,
         .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
         .oldLayout     = VK_IMAGE_LAYOUT_GENERAL,
@@ -1057,32 +1123,34 @@ void RTGL1::FrameGeneratorFSR3::CaptureHudless( VkCommandBuffer cmd,
 
     barriers[ 1 ].srcStageMask  = VK_PIPELINE_STAGE_2_BLIT_BIT;
     barriers[ 1 ].srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-    barriers[ 1 ].dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    barriers[ 1 ].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+    barriers[ 1 ].dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    barriers[ 1 ].dstAccessMask = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT |
+                                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     barriers[ 1 ].oldLayout     = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     barriers[ 1 ].newLayout     = VK_IMAGE_LAYOUT_GENERAL;
 
     svkCmdPipelineBarrier2KHR( cmd, &dep );
 }
 
-void RTGL1::FrameGeneratorFSR3::ConfigureFrame( VkSwapchainKHR swapchain,
-                                                uint32_t       frameIndex,
-                                                uint32_t       width,
-                                                uint32_t       height,
-                                                uint32_t       frameId,
-                                                bool           frameGenEnabled,
-                                                bool           useDlssG )
+void RTGL1::FSR3FrameGeneration::ConfigureFrame( VkSwapchainKHR swapchain,
+                                                 uint32_t       frameIndex,
+                                                 uint32_t       width,
+                                                 uint32_t       height,
+                                                 uint32_t       frameId,
+                                                 bool           frameGenEnabled,
+                                                 uint32_t       numFramesToGenerate,
+                                                 bool           hudlessValid )
 {
-    bool newDlssG = frameGenEnabled && useDlssG;
-    if( impl->isDlssGActive != newDlssG || ( frameGenEnabled && !impl->prevFrameGenEnabled ) )
+    ( void )frameIndex;
+    ( void )numFramesToGenerate;
+
+    if( frameGenEnabled && !impl->prevFrameGenEnabled )
     {
         impl->pendingReset.store( true );
     }
     impl->prevFrameGenEnabled = frameGenEnabled;
-    impl->isDlssGActive       = newDlssG;
-    impl->currentWidth        = width;
-    impl->currentHeight       = height;
-    impl->currentFrameIndex   = frameIndex;
     impl->currentSwapchain    = swapchain;
 
     std::lock_guard< std::mutex > lock( impl->fgMutex );
@@ -1093,7 +1161,7 @@ void RTGL1::FrameGeneratorFSR3::ConfigureFrame( VkSwapchainKHR swapchain,
 
     FfxApiResource hudlessRes = {};
     VkImage        hudlessImg = impl->hudlessImages[ impl->lastCapturedHudlessIndex ];
-    if( frameGenEnabled && hudlessImg != VK_NULL_HANDLE )
+    if( frameGenEnabled && hudlessValid && hudlessImg != VK_NULL_HANDLE )
     {
         VkImageCreateInfo hudlessInfo = {
             .sType       = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -1126,41 +1194,11 @@ void RTGL1::FrameGeneratorFSR3::ConfigureFrame( VkSwapchainKHR swapchain,
             params->reset = true;
         }
 
-        if( self->isDlssGActive && self->dlss )
-        {
-            VkCommandBuffer cb = static_cast< VkCommandBuffer >( params->commandList );
-            VkImage outInterpolatedImage = static_cast< VkImage >( params->outputs[ 0 ].resource );
-            VkImage realFrameImage       = static_cast< VkImage >( params->presentColor.resource );
-
-            bool ok = self->dlss->EvaluateDlssg(
-                cb,
-                realFrameImage,
-                outInterpolatedImage,
-                self->savedDepthImage,
-                self->savedDepthView,
-                self->savedMotionImage,
-                self->savedMotionView,
-                VK_NULL_HANDLE,
-                VK_NULL_HANDLE,
-                self->currentWidth,
-                self->currentHeight,
-                self->savedRenderWidth,
-                self->savedRenderHeight,
-                self->backBufferFormat,
-                self->savedViewMatrix,
-                self->savedCameraNear,
-                self->savedCameraFar,
-                self->savedFovVerticalRad,
-                params->reset );
-
-            return ok ? FFX_API_RETURN_OK : FFX_API_RETURN_ERROR;
-        }
-
         return self->DispatchCall( &self->fgContext, &params->header );
     };
     configDesc.frameGenerationCallbackUserContext = impl.get();
     configDesc.frameGenerationEnabled             = frameGenEnabled;
-    configDesc.allowAsyncWorkloads                = false;
+    configDesc.allowAsyncWorkloads                = impl->allowAsyncCompute;
     configDesc.HUDLessColor                       = hudlessRes;
     configDesc.flags                              = 0;
     configDesc.onlyPresentGenerated               = false;
@@ -1176,101 +1214,119 @@ void RTGL1::FrameGeneratorFSR3::ConfigureFrame( VkSwapchainKHR swapchain,
 
 #else
 
-struct RTGL1::FrameGeneratorFSR3::Impl
+struct RTGL1::FSR3FrameGeneration::Impl
 {
 };
 
-RTGL1::FrameGeneratorFSR3::FrameGeneratorFSR3( VkDevice                           _device,
-                                               VkPhysicalDevice                   _physDevice,
-                                               std::shared_ptr< MemoryAllocator > _allocator,
-                                               std::shared_ptr< Queues >          _queues,
-                                               VkFormat                           _backBufferFormat,
-                                               float                              _worldScale )
+RTGL1::FSR3FrameGeneration::FSR3FrameGeneration( VkDevice                           _device,
+                                                 VkPhysicalDevice                   _physDevice,
+                                                 std::shared_ptr< MemoryAllocator > _allocator,
+                                                 std::shared_ptr< Queues >          _queues,
+                                                 VkFormat                           _backBufferFormat,
+                                                 float                              _worldScale )
 {
 }
 
-RTGL1::FrameGeneratorFSR3::~FrameGeneratorFSR3() {}
+RTGL1::FSR3FrameGeneration::~FSR3FrameGeneration() {}
 
-bool RTGL1::FrameGeneratorFSR3::IsAvailable() const
+bool RTGL1::FSR3FrameGeneration::IsAvailable() const
 {
     return false;
 }
 
-RTGL1::IFrameGeneratorSwapchain* RTGL1::FrameGeneratorFSR3::GetSwapchainHooks()
+RTGL1::IFrameGeneratorSwapchain* RTGL1::FSR3FrameGeneration::GetSwapchainHooks()
 {
     return nullptr;
 }
 
-bool RTGL1::FrameGeneratorFSR3::IsActive() const
+bool RTGL1::FSR3FrameGeneration::IsActive() const
 {
     return false;
 }
 
-void RTGL1::FrameGeneratorFSR3::OnFramebuffersSizeChange( const ResolutionState& resolutionState ) {}
+VkImageLayout RTGL1::FSR3FrameGeneration::GetPresentImageLayout() const
+{
+    return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+}
 
-void RTGL1::FrameGeneratorFSR3::PrepareFrame( VkCommandBuffer                        cmd,
-                                              uint32_t                               frameIndex,
-                                              const std::shared_ptr< Framebuffers >& framebuffers,
-                                              const RenderResolutionHelper&          renderResolution,
-                                              RgFloat2D      jitterOffset,
-                                              double           timeDelta,
-                                              float            nearPlane,
-                                              float            farPlane,
-                                              float            fovVerticalRad,
-                                              bool             resetAccumulation,
-                                              const float*     pView,
-                                              uint32_t         frameId )
+VkAccessFlags RTGL1::FSR3FrameGeneration::GetPresentImageAccessMask() const
+{
+    return 0;
+}
+
+VkPipelineStageFlags2 RTGL1::FSR3FrameGeneration::GetPresentImageStageMask() const
+{
+    return VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+}
+
+void RTGL1::FSR3FrameGeneration::OnFramebuffersSizeChange( const ResolutionState& ) {}
+
+VkResult RTGL1::FSR3FrameGeneration::CreateSwapchain( const VkSwapchainCreateInfoKHR&,
+                                                      VkSwapchainKHR* )
+{
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+void RTGL1::FSR3FrameGeneration::DestroySwapchain( VkSwapchainKHR, bool ) {}
+
+VkResult RTGL1::FSR3FrameGeneration::AcquireNextImage( VkDevice,
+                                                       VkSwapchainKHR,
+                                                       uint64_t,
+                                                       VkSemaphore,
+                                                       uint32_t* )
+{
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+VkResult RTGL1::FSR3FrameGeneration::QueuePresent( VkQueue, const VkPresentInfoKHR& )
+{
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+VkResult RTGL1::FSR3FrameGeneration::GetSwapchainImages( VkDevice,
+                                                         VkSwapchainKHR,
+                                                         uint32_t*,
+                                                         VkImage* )
+{
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+
+void RTGL1::FSR3FrameGeneration::WaitForPresents() {}
+
+void RTGL1::FSR3FrameGeneration::PrepareFrame( VkCommandBuffer,
+                                               uint32_t,
+                                               const std::shared_ptr< Framebuffers >&,
+                                               const RenderResolutionHelper&,
+                                               RgFloat2D,
+                                               double,
+                                               float,
+                                               float,
+                                               float,
+                                               bool,
+                                               const float*,
+                                               const float*,
+                                               const float*,
+                                               uint32_t )
 {
 }
 
-void RTGL1::FrameGeneratorFSR3::CaptureHudless(
-    VkCommandBuffer cmd, uint32_t frameIndex, VkImage srcImage, uint32_t width, uint32_t height )
+void RTGL1::FSR3FrameGeneration::CaptureHudless( VkCommandBuffer,
+                                                 uint32_t,
+                                                 VkImage,
+                                                 uint32_t,
+                                                 uint32_t )
 {
 }
 
-void RTGL1::FrameGeneratorFSR3::SetDlss( std::shared_ptr< class DLSS > _dlss ) {}
-
-void RTGL1::FrameGeneratorFSR3::ConfigureFrame( VkSwapchainKHR swapchain,
-                                                uint32_t       frameIndex,
-                                                uint32_t       width,
-                                                uint32_t       height,
-                                                uint32_t       frameId,
-                                                bool           frameGenEnabled,
-                                                bool           useDlssG )
+void RTGL1::FSR3FrameGeneration::ConfigureFrame( VkSwapchainKHR,
+                                                 uint32_t,
+                                                 uint32_t,
+                                                 uint32_t,
+                                                 uint32_t,
+                                                 bool,
+                                                 uint32_t,
+                                                 bool )
 {
 }
-
-VkResult RTGL1::FrameGeneratorFSR3::CreateSwapchain( const VkSwapchainCreateInfoKHR& createInfo,
-                                                     VkSwapchainKHR* outSwapchain )
-{
-    return VK_ERROR_INITIALIZATION_FAILED;
-}
-
-void RTGL1::FrameGeneratorFSR3::DestroySwapchain( VkSwapchainKHR swapchain ) {}
-
-VkResult RTGL1::FrameGeneratorFSR3::AcquireNextImage( VkDevice       device_,
-                                                      VkSwapchainKHR swapchain,
-                                                      uint64_t       timeout,
-                                                      VkSemaphore    semaphore,
-                                                      uint32_t*      outImageIndex )
-{
-    return VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult RTGL1::FrameGeneratorFSR3::QueuePresent( VkQueue                 queue,
-                                                  const VkPresentInfoKHR& presentInfo )
-{
-    return VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult RTGL1::FrameGeneratorFSR3::GetSwapchainImages( VkDevice       device_,
-                                                        VkSwapchainKHR swapchain,
-                                                        uint32_t*      pCount,
-                                                        VkImage*       pImages )
-{
-    return VK_ERROR_INITIALIZATION_FAILED;
-}
-
-void RTGL1::FrameGeneratorFSR3::WaitForPresents() {}
 
 #endif

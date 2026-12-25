@@ -200,35 +200,53 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 {
     ValidateCreateInfo( info );
 
+    dlssgFrameGen = std::make_shared< DLSSGFrameGeneration >();
+    dlssgFrameGen->InitPreInstance( info->pAppGUID );
 
-    // init vulkan instance
     CreateInstance( *info );
 
-
-    // clang-format off
-
-
-    // create VkSurfaceKHR using user's function
-    surface = GetSurfaceFromUser( instance, *info );
-
-
-    // create selected physical device
     physDevice = std::make_shared< PhysicalDevice >( instance );
-    queues     = std::make_shared< Queues >( physDevice->Get(), surface, true );
 
-    // create vulkan device and set extension function pointers
-    CreateDevice();
+    if( physDevice->GetVendorID() != 0x10DE )
+    {
+        dlssgFrameGen->Shutdown();
+    }
 
-    CreateSyncPrimitives();
+    if( dlssgFrameGen->IsLoaded() )
+    {
+        queues = std::make_shared< Queues >(
+            physDevice->Get(), VK_NULL_HANDLE, true, dlssgFrameGen->GetExtraQueueRequests() );
+        CreateDevice();
+        CreateSyncPrimitives();
+        queues->SetDevice( device );
+        memAllocator = std::make_shared< MemoryAllocator >( instance, device, physDevice );
 
-    // set device
-    queues->SetDevice( device );
+        dlssgFrameGen->InitDevice( instance,
+                                   physDevice->Get(),
+                                   device,
+                                   *queues,
+                                   memAllocator,
+                                   VK_FORMAT_B8G8R8A8_UNORM );
 
-
-    memAllocator = std::make_shared< MemoryAllocator >( 
-        instance, 
-        device, 
-        physDevice );
+        if( dlssgFrameGen->IsLoaded() && info->pWin32SurfaceInfo != nullptr )
+        {
+            surface = dlssgFrameGen->CreateWin32Surface(
+                instance, info->pWin32SurfaceInfo->hinstance, info->pWin32SurfaceInfo->hwnd );
+        }
+        if( surface == VK_NULL_HANDLE )
+        {
+            surface = GetSurfaceFromUser( instance, *info );
+        }
+    }
+    else
+    {
+        surface = GetSurfaceFromUser( instance, *info );
+        queues  = std::make_shared< Queues >( physDevice->Get(), surface, true );
+        CreateDevice();
+        CreateSyncPrimitives();
+        queues->SetDevice( device );
+        memAllocator = std::make_shared< MemoryAllocator >( instance, device, physDevice );
+    }
 
     cmdManager = std::make_shared< CommandBufferManager >( 
         device, 
@@ -243,6 +261,11 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         surface,
         physDevice->Get(),
         cmdManager );
+
+    if( dlssgFrameGen && dlssgFrameGen->IsAvailable() )
+    {
+        dlssgFrameGen->SetBackBufferFormat( swapchain->GetSurfaceFormat() );
+    }
     
 #ifdef RG_USE_DEVMODE
     if( info->enableDevMode )
@@ -435,7 +458,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         info->pAppGUID, 
         libconfig.dlssValidation );
 
-    frameGenerator = std::make_shared< FrameGeneratorFSR3 >(
+    fsr3FrameGen = std::make_shared< FSR3FrameGeneration >(
         device,
         physDevice->Get(),
         memAllocator,
@@ -443,18 +466,27 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         swapchain->GetSurfaceFormat(),
         info->worldScale );
 
-    frameGenerator->SetDlss( nvDlss );
-
-    if( frameGenerator->IsAvailable() )
-    {
-        swapchain->SetFrameGenerator( frameGenerator->GetSwapchainHooks() );
-        cmdManager->SetPreWaitIdleCallback( [ fg = frameGenerator ]() {
-            if( fg && fg->GetSwapchainHooks() && fg->GetSwapchainHooks()->IsActive() )
+    cmdManager->SetPreWaitIdleCallback( [ sc = swapchain ]() {
+        if( sc )
+        {
+            if( auto* hooks = sc->GetActiveFrameGeneratorHooks(); hooks && hooks->IsActive() )
             {
-                fg->GetSwapchainHooks()->WaitForPresents();
+                hooks->WaitForPresents();
             }
-        } );
-    }
+        }
+    } );
+
+    cmdManager->SetDeviceWaitIdleCallback( [ dev = device, sc = swapchain ]() {
+        if( sc )
+        {
+            if( auto* hooks = sc->GetActiveFrameGeneratorHooks(); hooks && hooks->IsActive() )
+            {
+                hooks->DeviceWaitIdle( dev );
+                return;
+            }
+        }
+        vkDeviceWaitIdle( dev );
+    } );
 
     sharpening = std::make_shared< Sharpening >( 
         device, 
@@ -528,9 +560,13 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
     framebuffers->Subscribe( rasterizer );
     framebuffers->Subscribe( decalManager );
     framebuffers->Subscribe( upscalerFsr );
-    if( frameGenerator && frameGenerator->IsAvailable() )
+    if( fsr3FrameGen && fsr3FrameGen->IsAvailable() )
     {
-        framebuffers->Subscribe( frameGenerator );
+        framebuffers->Subscribe( fsr3FrameGen );
+    }
+    if( dlssgFrameGen && dlssgFrameGen->IsAvailable() )
+    {
+        framebuffers->Subscribe( dlssgFrameGen );
     }
     framebuffers->Subscribe( restirBuffers );
 
@@ -600,15 +636,32 @@ RTGL1::VulkanDevice::~VulkanDevice()
 #endif
 
     framebuffers.reset();
+    cmdManager->SetPreWaitIdleCallback( {} );
+    cmdManager->SetDeviceWaitIdleCallback( {} );
     swapchain.reset();
-    frameGenerator.reset();
+    fsr3FrameGen.reset();
     cmdManager.reset();
     memAllocator.reset();
+
+    if( dlssgFrameGen && dlssgFrameGen->OwnsSurface() )
+    {
+        dlssgFrameGen->DestroySurface( instance, surface );
+    }
+    else if( surface != VK_NULL_HANDLE )
+    {
+        vkDestroySurfaceKHR( instance, surface, nullptr );
+    }
+    surface = VK_NULL_HANDLE;
+
+    if( dlssgFrameGen )
+    {
+        dlssgFrameGen->Shutdown();
+        dlssgFrameGen.reset();
+    }
 
     queues.reset();
     physDevice.reset();
 
-    vkDestroySurfaceKHR( instance, surface, nullptr );
     DestroySyncPrimitives();
 
     DestroyDevice();
@@ -748,29 +801,51 @@ void RTGL1::VulkanDevice::CreateInstance( const RgInstanceCreateInfo& info )
         extensions.push_back( VK_EXT_DEBUG_REPORT_EXTENSION_NAME );
     }
 
+    auto addUniqueExt = [ &extensions, &isExtSupported ]( const char* n ) {
+        if( !isExtSupported( n ) )
+        {
+            return;
+        }
+        bool exists = std::ranges::any_of(
+            std::as_const( extensions ), [ n ]( const char* e ) { return std::strcmp( e, n ) == 0; } );
+        if( !exists )
+        {
+            extensions.push_back( n );
+        }
+    };
+
     for( const char* n : DLSS::GetDlssVulkanInstanceExtensions() )
     {
-        const bool isSupported =
-            std::ranges::any_of( std::as_const( supportedInstanceExtensions ),
-                                 [ n ]( const VkExtensionProperties& ext ) {
-                                     return std::strcmp( ext.extensionName, n ) == 0;
-                                 } );
-
-        if( !isSupported )
+        if( !isExtSupported( n ) )
         {
             debug::Warning( "DLSS: Required Vulkan instance extension '{}' is not supported by driver", n );
             continue;
         }
-
-        extensions.push_back( n );
+        addUniqueExt( n );
     }
 
+    if( dlssgFrameGen && dlssgFrameGen->IsLoaded() )
+    {
+        for( const std::string& ext : dlssgFrameGen->GetRequiredInstanceExtensions() )
+        {
+            addUniqueExt( ext.c_str() );
+        }
+    }
+
+    uint32_t loaderApiVersion = VK_API_VERSION_1_2;
+    if( vkEnumerateInstanceVersion( &loaderApiVersion ) != VK_SUCCESS )
+    {
+        loaderApiVersion = VK_API_VERSION_1_2;
+    }
+    const uint32_t targetApiVersion =
+        ( loaderApiVersion >= VK_API_VERSION_1_3 ) ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
+    instanceApiVersion = targetApiVersion;
 
     VkApplicationInfo appInfo = {
         .sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = info.pAppName,
         .pEngineName      = "RTGL1",
-        .apiVersion       = VK_API_VERSION_1_2,
+        .apiVersion       = targetApiVersion,
     };
 
     VkInstanceCreateInfo instanceInfo = {
@@ -903,7 +978,9 @@ void RTGL1::VulkanDevice::CreateDevice()
                             } );
     };
 
-    const bool hasRobustness2 = hasExt( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
+    const bool hasRobustness2   = hasExt( VK_EXT_ROBUSTNESS_2_EXTENSION_NAME );
+    const bool useVk13Features  = ( instanceApiVersion >= VK_API_VERSION_1_3 ) &&
+                                  ( physDevice->GetApiVersion() >= VK_API_VERSION_1_3 );
 
     void* optionalTailPNext = nullptr;
 
@@ -911,6 +988,26 @@ void RTGL1::VulkanDevice::CreateDevice()
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
     };
     void* queryPNext = &supportedV12;
+
+    VkPhysicalDeviceVulkan13Features supportedV13 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .pNext = queryPNext,
+    };
+    if( useVk13Features )
+    {
+        queryPNext = &supportedV13;
+    }
+
+#ifdef VK_NV_optical_flow
+    VkPhysicalDeviceOpticalFlowFeaturesNV supportedOpticalFlow = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPTICAL_FLOW_FEATURES_NV,
+        .pNext = queryPNext,
+    };
+    if( hasExt( VK_NV_OPTICAL_FLOW_EXTENSION_NAME ) )
+    {
+        queryPNext = &supportedOpticalFlow;
+    }
+#endif
 
 #ifdef VK_KHR_cooperative_matrix
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR supportedCoopMatrix = {
@@ -928,7 +1025,7 @@ void RTGL1::VulkanDevice::CreateDevice()
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES_KHR,
         .pNext = queryPNext,
     };
-    if( hasExt( VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME ) )
+    if( !useVk13Features && hasExt( VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME ) )
     {
         queryPNext = &supportedIntDot;
     }
@@ -950,7 +1047,7 @@ void RTGL1::VulkanDevice::CreateDevice()
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES_EXT,
         .pNext = queryPNext,
     };
-    if( hasExt( VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME ) )
+    if( !useVk13Features && hasExt( VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME ) )
     {
         queryPNext = &supportedSubgroupSizeControl;
     }
@@ -973,6 +1070,21 @@ void RTGL1::VulkanDevice::CreateDevice()
     };
     vkGetPhysicalDeviceFeatures2( physDevice->Get(), &queryFeatures2 );
 
+#ifdef VK_NV_optical_flow
+    VkPhysicalDeviceOpticalFlowFeaturesNV opticalFlowFeatures = {
+        .sType       = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPTICAL_FLOW_FEATURES_NV,
+        .pNext       = optionalTailPNext,
+        .opticalFlow = VK_TRUE,
+    };
+    if( dlssgFrameGen && dlssgFrameGen->RequiresOpticalFlowFeature() &&
+        queues->HasSlOpticalFlowQueue() && hasExt( VK_NV_OPTICAL_FLOW_EXTENSION_NAME ) &&
+        supportedOpticalFlow.opticalFlow )
+    {
+        deviceExtensions.push_back( VK_NV_OPTICAL_FLOW_EXTENSION_NAME );
+        optionalTailPNext = &opticalFlowFeatures;
+    }
+#endif
+
 #ifdef VK_KHR_cooperative_matrix
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatrix = {
         .sType             = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR,
@@ -992,7 +1104,8 @@ void RTGL1::VulkanDevice::CreateDevice()
         .pNext                   = optionalTailPNext,
         .shaderIntegerDotProduct = VK_TRUE,
     };
-    if( hasExt( VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME ) && supportedIntDot.shaderIntegerDotProduct )
+    if( !useVk13Features && hasExt( VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME ) &&
+        supportedIntDot.shaderIntegerDotProduct )
     {
         deviceExtensions.push_back( VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME );
         optionalTailPNext = &intDot;
@@ -1020,7 +1133,7 @@ void RTGL1::VulkanDevice::CreateDevice()
         .subgroupSizeControl  = supportedSubgroupSizeControl.subgroupSizeControl,
         .computeFullSubgroups = supportedSubgroupSizeControl.computeFullSubgroups,
     };
-    if( hasExt( VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME ) &&
+    if( !useVk13Features && hasExt( VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME ) &&
         supportedSubgroupSizeControl.subgroupSizeControl )
     {
         deviceExtensions.push_back( VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME );
@@ -1069,21 +1182,87 @@ void RTGL1::VulkanDevice::CreateDevice()
         .dynamicRendering = 1,
     };
 
+    VkPhysicalDeviceVulkan13Features vulkan13Features = {
+        .sType                   = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .pNext                   = &extendedDynamicState,
+        .subgroupSizeControl     = supportedV13.subgroupSizeControl,
+        .computeFullSubgroups    = supportedV13.computeFullSubgroups,
+        .synchronization2        = 1,
+        .dynamicRendering        = 1,
+        .shaderIntegerDotProduct = supportedV13.shaderIntegerDotProduct,
+        .maintenance4            = supportedV13.maintenance4,
+    };
+
+    if( useVk13Features && dlssgFrameGen && dlssgFrameGen->IsLoaded() )
+    {
+        for( const std::string& f : dlssgFrameGen->GetRequiredFeatures13() )
+        {
+            if( f == "robustImageAccess" && supportedV13.robustImageAccess )
+                vulkan13Features.robustImageAccess = VK_TRUE;
+            else if( f == "inlineUniformBlock" && supportedV13.inlineUniformBlock )
+                vulkan13Features.inlineUniformBlock = VK_TRUE;
+            else if( f == "pipelineCreationCacheControl" && supportedV13.pipelineCreationCacheControl )
+                vulkan13Features.pipelineCreationCacheControl = VK_TRUE;
+            else if( f == "privateData" && supportedV13.privateData )
+                vulkan13Features.privateData = VK_TRUE;
+            else if( f == "shaderDemoteToHelperInvocation" && supportedV13.shaderDemoteToHelperInvocation )
+                vulkan13Features.shaderDemoteToHelperInvocation = VK_TRUE;
+            else if( f == "shaderTerminateInvocation" && supportedV13.shaderTerminateInvocation )
+                vulkan13Features.shaderTerminateInvocation = VK_TRUE;
+            else if( f == "shaderZeroInitializeWorkgroupMemory" && supportedV13.shaderZeroInitializeWorkgroupMemory )
+                vulkan13Features.shaderZeroInitializeWorkgroupMemory = VK_TRUE;
+        }
+    }
+
     VkPhysicalDeviceVulkan12Features vulkan12Features = {
         .sType                                      = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        .pNext                                      = &dynamicRendering,
+        .pNext                                      = useVk13Features
+                                                          ? static_cast< void* >( &vulkan13Features )
+                                                          : static_cast< void* >( &dynamicRendering ),
         .samplerMirrorClampToEdge                   = 1,
         .drawIndirectCount                          = 1,
         .storageBuffer8BitAccess                    = supportedV12.storageBuffer8BitAccess,
         .uniformAndStorageBuffer8BitAccess          = supportedV12.uniformAndStorageBuffer8BitAccess,
         .shaderFloat16                              = 1,
         .shaderInt8                                 = supportedV12.shaderInt8,
+        .descriptorIndexing                         = supportedV12.descriptorIndexing,
         .shaderSampledImageArrayNonUniformIndexing  = 1,
         .shaderStorageBufferArrayNonUniformIndexing = 1,
         .runtimeDescriptorArray                     = 1,
         .timelineSemaphore                          = 1,
         .bufferDeviceAddress                        = 1,
     };
+
+    if( dlssgFrameGen && dlssgFrameGen->IsLoaded() )
+    {
+        for( const std::string& f : dlssgFrameGen->GetRequiredFeatures12() )
+        {
+            if( f == "scalarBlockLayout" && supportedV12.scalarBlockLayout )
+                vulkan12Features.scalarBlockLayout = VK_TRUE;
+            else if( f == "uniformBufferStandardLayout" && supportedV12.uniformBufferStandardLayout )
+                vulkan12Features.uniformBufferStandardLayout = VK_TRUE;
+            else if( f == "vulkanMemoryModel" && supportedV12.vulkanMemoryModel )
+                vulkan12Features.vulkanMemoryModel = VK_TRUE;
+            else if( f == "vulkanMemoryModelDeviceScope" && supportedV12.vulkanMemoryModelDeviceScope )
+                vulkan12Features.vulkanMemoryModelDeviceScope = VK_TRUE;
+            else if( f == "descriptorBindingPartiallyBound" && supportedV12.descriptorBindingPartiallyBound )
+                vulkan12Features.descriptorBindingPartiallyBound = VK_TRUE;
+            else if( f == "descriptorBindingVariableDescriptorCount" && supportedV12.descriptorBindingVariableDescriptorCount )
+                vulkan12Features.descriptorBindingVariableDescriptorCount = VK_TRUE;
+            else if( f == "descriptorBindingUpdateUnusedWhilePending" && supportedV12.descriptorBindingUpdateUnusedWhilePending )
+                vulkan12Features.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+            else if( f == "hostQueryReset" && supportedV12.hostQueryReset )
+                vulkan12Features.hostQueryReset = VK_TRUE;
+            else if( f == "separateDepthStencilLayouts" && supportedV12.separateDepthStencilLayouts )
+                vulkan12Features.separateDepthStencilLayouts = VK_TRUE;
+            else if( f == "shaderSubgroupExtendedTypes" && supportedV12.shaderSubgroupExtendedTypes )
+                vulkan12Features.shaderSubgroupExtendedTypes = VK_TRUE;
+            else if( f == "shaderBufferInt64Atomics" && supportedV12.shaderBufferInt64Atomics )
+                vulkan12Features.shaderBufferInt64Atomics = VK_TRUE;
+            else if( f == "shaderSharedInt64Atomics" && supportedV12.shaderSharedInt64Atomics )
+                vulkan12Features.shaderSharedInt64Atomics = VK_TRUE;
+        }
+    }
 
     VkPhysicalDeviceMultiviewFeatures multiviewFeatures = {
         .sType     = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES,
@@ -1105,7 +1284,9 @@ void RTGL1::VulkanDevice::CreateDevice()
 
     VkPhysicalDeviceRayTracingMaintenance1FeaturesKHR rtMaintenance1Features = {
         .sType                                = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_MAINTENANCE_1_FEATURES_KHR,
-        .pNext                                = &sync2Features,
+        .pNext                                = useVk13Features
+                                                    ? static_cast< void* >( &storage16 )
+                                                    : static_cast< void* >( &sync2Features ),
         .rayTracingMaintenance1               = 1,
         .rayTracingPipelineTraceRaysIndirect2 = 1,
     };
@@ -1128,21 +1309,36 @@ void RTGL1::VulkanDevice::CreateDevice()
         .features = features,
     };
 
+    auto addUniqueDevExt = [ &deviceExtensions, &hasExt ]( const char* n ) {
+        if( !hasExt( n ) )
+        {
+            return;
+        }
+        bool exists = std::any_of( deviceExtensions.cbegin(),
+                                   deviceExtensions.cend(),
+                                   [ n ]( const char* e ) { return !std::strcmp( e, n ); } );
+        if( !exists )
+        {
+            deviceExtensions.push_back( n );
+        }
+    };
+
     for( const char* n : DLSS::GetDlssVulkanDeviceExtensions() )
     {
-        const bool isSupported = std::any_of( supportedDeviceExtensions.cbegin(),
-                                              supportedDeviceExtensions.cend(),
-                                              [ & ]( const VkExtensionProperties& ext ) {
-                                                  return !std::strcmp( ext.extensionName, n );
-                                              } );
-
-        if( !isSupported )
+        if( !hasExt( n ) )
         {
             debug::Warning( "DLSS: Required Vulkan device extension '{}' is not supported by driver", n );
             continue;
         }
+        addUniqueDevExt( n );
+    }
 
-        deviceExtensions.push_back( n );
+    if( dlssgFrameGen && dlssgFrameGen->IsLoaded() )
+    {
+        for( const std::string& ext : dlssgFrameGen->GetRequiredDeviceExtensions() )
+        {
+            addUniqueDevExt( ext.c_str() );
+        }
     }
 
     const auto queueCreateInfos = queues->GetDeviceQueueCreateInfos();
@@ -1184,20 +1380,6 @@ void RTGL1::VulkanDevice::CreateSyncPrimitives()
                             imageAvailableSemaphores[ i ],
                             VK_OBJECT_TYPE_SEMAPHORE,
                             "Image available semaphore" );
-        }
-
-        {
-            VkSemaphoreCreateInfo semaphoreInfo = {
-                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-            };
-            VkResult r = vkCreateSemaphore(
-                device, &semaphoreInfo, nullptr, &renderFinishedSemaphores[ i ] );
-
-            VK_CHECKERROR( r );
-            SET_DEBUG_NAME( device,
-                            renderFinishedSemaphores[ i ],
-                            VK_OBJECT_TYPE_SEMAPHORE,
-                            "Render finished semaphore" );
         }
 
         {
@@ -1257,7 +1439,6 @@ void RTGL1::VulkanDevice::DestroySyncPrimitives()
     for( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ )
     {
         vkDestroySemaphore( device, imageAvailableSemaphores[ i ], nullptr );
-        vkDestroySemaphore( device, renderFinishedSemaphores[ i ], nullptr );
         vkDestroySemaphore( device, inFrameSemaphores[ i ], nullptr );
 
         vkDestroyFence( device, frameFences[ i ], nullptr );

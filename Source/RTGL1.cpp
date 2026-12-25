@@ -377,6 +377,11 @@ RgBool32 rgUtilIsDlssgAvailable( RgInstance instance )
     return Call( instance, &RTGL1::VulkanDevice::IsDlssgAvailable );
 }
 
+uint32_t rgUtilGetDlssgMaxGeneratedFrames( RgInstance instance )
+{
+    return Call( instance, &RTGL1::VulkanDevice::GetDlssgMaxGeneratedFrames );
+}
+
 RgBool32 rgUtilIsExportActive( RgInstance instance )
 {
     return Call( instance, &RTGL1::VulkanDevice::IsExportActive );

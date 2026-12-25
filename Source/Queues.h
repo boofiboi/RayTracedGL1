@@ -1,23 +1,3 @@
-// Copyright (c) 2020-2021 Sultim Tsyrendashiev
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy
-// of this software and associated documentation files (the "Software"), to deal
-// in the Software without restriction, including without limitation the rights
-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-// copies of the Software, and to permit persons to whom the Software is
-// furnished to do so, subject to the following conditions:
-//
-// The above copyright notice and this permission notice shall be included in all
-// copies or substantial portions of the Software.
-//
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-// SOFTWARE.
-
 #pragma once
 
 #include <vector>
@@ -26,10 +6,20 @@
 namespace RTGL1
 {
 
+struct ExtraQueueRequests
+{
+    uint32_t graphics    = 0;
+    uint32_t compute     = 0;
+    uint32_t opticalFlow = 0;
+};
+
 class Queues
 {
 public:
-    explicit Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFrameGeneration = false );
+    explicit Queues( VkPhysicalDevice          physDevice,
+                     VkSurfaceKHR              surface,
+                     bool                      enableFrameGeneration = false,
+                     const ExtraQueueRequests& extraQueues           = {} );
     ~Queues() = default;
 
     Queues( const Queues& other )                  = delete;
@@ -46,6 +36,23 @@ public:
     uint32_t                               GetIndexTransfer() const;
     uint32_t                               GetIndexPresent() const;
     uint32_t                               GetIndexImageAcquire() const;
+
+    uint32_t                               GetSubIndexGraphics() const;
+    uint32_t                               GetSubIndexCompute() const;
+    uint32_t                               GetSubIndexPresent() const;
+    uint32_t                               GetSubIndexImageAcquire() const;
+
+    bool                                   HasDedicatedCompute() const;
+    bool                                   IsPresentQueueAliased() const;
+    bool                                   IsAcquireQueueAliased() const;
+
+    uint32_t                               GetSlGraphicsQueueFamily() const;
+    uint32_t                               GetSlGraphicsQueueIndex() const;
+    uint32_t                               GetSlComputeQueueFamily() const;
+    uint32_t                               GetSlComputeQueueIndex() const;
+    uint32_t                               GetSlOpticalFlowQueueFamily() const;
+    uint32_t                               GetSlOpticalFlowQueueIndex() const;
+    bool                                   HasSlOpticalFlowQueue() const;
 
     VkQueue                                GetGraphics() const;
     VkQueue                                GetCompute() const;
@@ -68,6 +75,14 @@ private:
     uint32_t                               subIndexTransfer;
     uint32_t                               subIndexPresent;
     uint32_t                               subIndexAcquire;
+
+    uint32_t                               slGraphicsFamily;
+    uint32_t                               slGraphicsIndex;
+    uint32_t                               slComputeFamily;
+    uint32_t                               slComputeIndex;
+    uint32_t                               slOpticalFlowFamily;
+    uint32_t                               slOpticalFlowIndex;
+    bool                                   hasSlOpticalFlow;
 
     uint32_t                               requestedQueueCounts[ 16 ];
 

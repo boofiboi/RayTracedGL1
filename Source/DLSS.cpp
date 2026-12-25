@@ -36,7 +36,6 @@
 
     #include <nvsdk_ngx_helpers_vk.h>
     #include <nvsdk_ngx_helpers.h>
-    #include <nvsdk_ngx_helpers_dlssg_vk.h>
 
     #if __linux__
         #include <dlfcn.h>
@@ -61,9 +60,7 @@ RTGL1::DLSS::DLSS( VkInstance       _instance,
     , isInitialized( false )
     , pParams( nullptr )
     , pDlssFeature( nullptr )
-    , pDlssgFeature( nullptr )
     , prevDlssFeatureValues{}
-    , prevDlssgFeatureValues{}
 {
     isInitialized = TryInit( _instance, _device, _physDevice, _pAppGuid, _enableDebug );
 
@@ -429,66 +426,6 @@ void RTGL1::DLSS::DestroyDlssFeature()
     }
 }
 
-void RTGL1::DLSS::DestroyDlssgFeature()
-{
-    if( pDlssgFeature != nullptr )
-    {
-        vkDeviceWaitIdle( device );
-
-        NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_ReleaseFeature( pDlssgFeature );
-        pDlssgFeature       = nullptr;
-
-        if( NVSDK_NGX_FAILED( r ) )
-        {
-            debug::Warning( "DLSS-G: NVSDK_NGX_VULKAN_ReleaseFeature failed: {} (0x{:08X})",
-                            GetNgxResultString( r ),
-                            static_cast< uint32_t >( r ) );
-        }
-    }
-
-    for( auto& [ img, view ] : viewCache )
-    {
-        if( view != VK_NULL_HANDLE )
-        {
-            vkDestroyImageView( device, view, nullptr );
-        }
-    }
-    viewCache.clear();
-}
-
-VkImageView RTGL1::DLSS::GetOrCreateView( VkImage image, VkFormat format, VkImageAspectFlags aspect )
-{
-    if( image == VK_NULL_HANDLE )
-    {
-        return VK_NULL_HANDLE;
-    }
-    auto it = viewCache.find( image );
-    if( it != viewCache.end() )
-    {
-        return it->second;
-    }
-    VkImageViewCreateInfo viewInfo = {
-        .sType    = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-        .image    = image,
-        .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format   = format,
-        .subresourceRange = {
-            .aspectMask     = aspect,
-            .baseMipLevel   = 0,
-            .levelCount     = 1,
-            .baseArrayLayer = 0,
-            .layerCount     = 1,
-        },
-    };
-    VkImageView view = VK_NULL_HANDLE;
-    VkResult r = vkCreateImageView( device, &viewInfo, nullptr, &view );
-    if( r == VK_SUCCESS )
-    {
-        viewCache[ image ] = view;
-    }
-    return view;
-}
-
 void RTGL1::DLSS::Destroy()
 {
     if( isInitialized )
@@ -498,11 +435,6 @@ void RTGL1::DLSS::Destroy()
         if( pDlssFeature != nullptr )
         {
             DestroyDlssFeature();
-        }
-
-        if( pDlssgFeature != nullptr )
-        {
-            DestroyDlssgFeature();
         }
 
         NVSDK_NGX_VULKAN_DestroyParameters( pParams );
@@ -515,23 +447,7 @@ void RTGL1::DLSS::Destroy()
 
 bool RTGL1::DLSS::IsDlssAvailable() const
 {
-    return isInitialized && pParams != nullptr /* && pDlssFeature != nullptr */;
-}
-
-bool RTGL1::DLSS::IsDlssgAvailable() const
-{
-    if( !isInitialized || pParams == nullptr )
-    {
-        return false;
-    }
-    int available = 0;
-    NVSDK_NGX_Result r = pParams->Get( NVSDK_NGX_Parameter_FrameGeneration_Available, &available );
-    if( NVSDK_NGX_SUCCEED( r ) && available )
-    {
-        return true;
-    }
-    r = pParams->Get( NVSDK_NGX_Parameter_FrameInterpolation_Available, &available );
-    return NVSDK_NGX_SUCCEED( r ) && available;
+    return isInitialized && pParams != nullptr;
 }
 
 static NVSDK_NGX_PerfQuality_Value ToNGXPerfQuality( RgRenderResolutionMode mode )
@@ -627,169 +543,6 @@ bool RTGL1::DLSS::ValidateDlssFeature( VkCommandBuffer               cmd,
                         static_cast< uint32_t >( r ) );
 
         pDlssFeature = nullptr;
-        return false;
-    }
-
-    return true;
-}
-
-bool RTGL1::DLSS::ValidateDlssgFeature( VkCommandBuffer cmd,
-                                        uint32_t        width,
-                                        uint32_t        height,
-                                        VkFormat        backBufferFormat )
-{
-    if( !isInitialized || pParams == nullptr )
-    {
-        return false;
-    }
-
-    VkFormat unormFormat = Utils::ToUnorm( backBufferFormat );
-
-    if( prevDlssgFeatureValues.width == width && prevDlssgFeatureValues.height == height &&
-        prevDlssgFeatureValues.format == unormFormat && pDlssgFeature != nullptr )
-    {
-        return true;
-    }
-
-    prevDlssgFeatureValues.width  = width;
-    prevDlssgFeatureValues.height = height;
-    prevDlssgFeatureValues.format = unormFormat;
-
-    if( pDlssgFeature != nullptr )
-    {
-        DestroyDlssgFeature();
-    }
-
-    NVSDK_NGX_DLSSG_Create_Params dlssgParams = {
-        .Width                    = width,
-        .Height                   = height,
-        .NativeBackbufferFormat   = static_cast< unsigned int >( unormFormat ),
-        .RenderWidth              = width,
-        .RenderHeight             = height,
-        .DynamicResolutionScaling = false,
-    };
-
-    uint32_t creationNodeMask   = 1;
-    uint32_t visibilityNodeMask = 1;
-
-    NVSDK_NGX_Result r = NGX_VK_CREATE_DLSSG(
-        cmd, creationNodeMask, visibilityNodeMask, &pDlssgFeature, pParams, &dlssgParams );
-    if( NVSDK_NGX_FAILED( r ) )
-    {
-        debug::Warning( "DLSS-G: NGX_VK_CREATE_DLSSG failed: {} (0x{:08X})",
-                        GetNgxResultString( r ),
-                        static_cast< uint32_t >( r ) );
-        pDlssgFeature = nullptr;
-        return false;
-    }
-
-    return true;
-}
-
-bool RTGL1::DLSS::EvaluateDlssg( VkCommandBuffer cmd,
-                                 VkImage         backbuffer,
-                                 VkImage         outputInterp,
-                                 VkImage         depth,
-                                 VkImageView     depthView,
-                                 VkImage         mvecs,
-                                 VkImageView     mvecsView,
-                                 VkImage         hudless,
-                                 VkImageView     hudlessView,
-                                 uint32_t        upscaledWidth,
-                                 uint32_t        upscaledHeight,
-                                 uint32_t        renderWidth,
-                                 uint32_t        renderHeight,
-                                 VkFormat        backBufferFormat,
-                                 const float*    pView,
-                                 float           cameraNear,
-                                 float           cameraFar,
-                                 float           fovVerticalRad,
-                                 bool            reset )
-{
-    if( !IsDlssgAvailable() || pDlssgFeature == nullptr )
-    {
-        return false;
-    }
-
-    VkFormat unormFormat = Utils::ToUnorm( backBufferFormat );
-
-    VkImageSubresourceRange colorRange = {
-        .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-        .baseMipLevel   = 0,
-        .levelCount     = 1,
-        .baseArrayLayer = 0,
-        .layerCount     = 1,
-    };
-
-    VkImageView backbufferView = GetOrCreateView( backbuffer, unormFormat, VK_IMAGE_ASPECT_COLOR_BIT );
-    VkImageView outputInterpView = GetOrCreateView( outputInterp, unormFormat, VK_IMAGE_ASPECT_COLOR_BIT );
-
-    NVSDK_NGX_Resource_VK backbufferRes = NVSDK_NGX_Create_ImageView_Resource_VK(
-        backbufferView, backbuffer, colorRange, unormFormat, upscaledWidth, upscaledHeight, false );
-    NVSDK_NGX_Resource_VK outputInterpRes = NVSDK_NGX_Create_ImageView_Resource_VK(
-        outputInterpView, outputInterp, colorRange, unormFormat, upscaledWidth, upscaledHeight, true );
-    NVSDK_NGX_Resource_VK depthRes = NVSDK_NGX_Create_ImageView_Resource_VK(
-        depthView, depth, colorRange, VK_FORMAT_R32_SFLOAT, renderWidth, renderHeight, false );
-    NVSDK_NGX_Resource_VK mvecsRes = NVSDK_NGX_Create_ImageView_Resource_VK(
-        mvecsView, mvecs, colorRange, VK_FORMAT_R16G16_SFLOAT, renderWidth, renderHeight, false );
-    NVSDK_NGX_Resource_VK hudlessRes = ( hudless != VK_NULL_HANDLE && hudlessView != VK_NULL_HANDLE ) ? NVSDK_NGX_Create_ImageView_Resource_VK(
-        hudlessView, hudless, colorRange, unormFormat, upscaledWidth, upscaledHeight, false ) : NVSDK_NGX_Resource_VK{};
-
-    NVSDK_NGX_VK_DLSSG_Eval_Params evalParams = {
-        .pBackbuffer        = &backbufferRes,
-        .pDepth             = &depthRes,
-        .pMVecs             = &mvecsRes,
-        .pHudless           = ( hudless != VK_NULL_HANDLE && hudlessView != VK_NULL_HANDLE ) ? &hudlessRes : nullptr,
-        .pOutputInterpFrame = &outputInterpRes,
-    };
-
-    NVSDK_NGX_DLSSG_Opt_Eval_Params optParams = {};
-    optParams.multiFrameCount       = 1;
-    optParams.multiFrameIndex       = 1;
-    optParams.cameraMotionIncluded  = 1;
-    optParams.reset                 = reset ? 1 : 0;
-    optParams.mvecScale[ 0 ]        = float( renderWidth );
-    optParams.mvecScale[ 1 ]        = float( renderHeight );
-    optParams.cameraNear            = cameraNear;
-    optParams.cameraFar             = cameraFar;
-    optParams.cameraFOV             = fovVerticalRad;
-    optParams.cameraAspectRatio     = float( upscaledWidth ) / float( upscaledHeight );
-    optParams.mvecsSubrectSize      = { renderWidth, renderHeight };
-    optParams.depthSubrectSize      = { renderWidth, renderHeight };
-    optParams.backbufferSubrectSize = { upscaledWidth, upscaledHeight };
-    optParams.outputInterpSubrectSize = { upscaledWidth, upscaledHeight };
-    if( hudless != VK_NULL_HANDLE && hudlessView != VK_NULL_HANDLE )
-    {
-        optParams.hudLessSubrectSize = { upscaledWidth, upscaledHeight };
-    }
-
-    if( pView != nullptr )
-    {
-        optParams.cameraRight[ 0 ]   = pView[ 0 ];
-        optParams.cameraRight[ 1 ]   = pView[ 4 ];
-        optParams.cameraRight[ 2 ]   = pView[ 8 ];
-        optParams.cameraUp[ 0 ]      = pView[ 1 ];
-        optParams.cameraUp[ 1 ]      = pView[ 5 ];
-        optParams.cameraUp[ 2 ]      = pView[ 9 ];
-        optParams.cameraFwd[ 0 ]     = -pView[ 2 ];
-        optParams.cameraFwd[ 1 ]     = -pView[ 6 ];
-        optParams.cameraFwd[ 2 ]     = -pView[ 10 ];
-
-        const float tx = pView[ 12 ];
-        const float ty = pView[ 13 ];
-        const float tz = pView[ 14 ];
-        optParams.cameraPos[ 0 ]     = -( pView[ 0 ] * tx + pView[ 1 ] * ty + pView[ 2 ] * tz );
-        optParams.cameraPos[ 1 ]     = -( pView[ 4 ] * tx + pView[ 5 ] * ty + pView[ 6 ] * tz );
-        optParams.cameraPos[ 2 ]     = -( pView[ 8 ] * tx + pView[ 9 ] * ty + pView[ 10 ] * tz );
-    }
-
-    NVSDK_NGX_Result r = NGX_VK_EVALUATE_DLSSG(
-        cmd, pDlssgFeature, pParams, &evalParams, &optParams );
-    if( NVSDK_NGX_FAILED( r ) )
-    {
-        debug::Warning( "DLSS-G: NGX_VK_EVALUATE_DLSSG failed: {} (0x{:08X})",
-                        GetNgxResultString( r ),
-                        static_cast< uint32_t >( r ) );
         return false;
     }
 
@@ -1024,9 +777,7 @@ RTGL1::DLSS::DLSS( VkInstance       _instance,
     , isInitialized( false )
     , pParams( nullptr )
     , pDlssFeature( nullptr )
-    , pDlssgFeature( nullptr )
     , prevDlssFeatureValues{}
-    , prevDlssgFeatureValues{}
 {
     debug::Warning( "DLSS: Library was built without DLSS support (RG_WITH_NVIDIA_DLSS was OFF)" );
 }
@@ -1060,28 +811,6 @@ void RTGL1::DLSS::GetOptimalSettings( uint32_t               userWidth,
 }
 
 bool RTGL1::DLSS::IsDlssAvailable() const
-{
-    return false;
-}
-
-bool RTGL1::DLSS::IsDlssgAvailable() const
-{
-    return false;
-}
-
-void RTGL1::DLSS::DestroyDlssgFeature() {}
-
-bool RTGL1::DLSS::ValidateDlssgFeature( VkCommandBuffer, uint32_t, uint32_t, VkFormat )
-{
-    return false;
-}
-
-VkImageView RTGL1::DLSS::GetOrCreateView( VkImage, VkFormat, VkImageAspectFlags )
-{
-    return VK_NULL_HANDLE;
-}
-
-bool RTGL1::DLSS::EvaluateDlssg( VkCommandBuffer, VkImage, VkImage, VkImage, VkImageView, VkImage, VkImageView, VkImage, VkImageView, uint32_t, uint32_t, uint32_t, uint32_t, VkFormat, const float*, float, float, float, bool )
 {
     return false;
 }

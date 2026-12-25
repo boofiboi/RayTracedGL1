@@ -28,7 +28,11 @@
 using namespace RTGL1;
 
 PhysicalDevice::PhysicalDevice( VkInstance instance )
-    : physDevice( VK_NULL_HANDLE ), memoryProperties{}, rtPipelineProperties{}, asProperties{}
+    : physDevice( VK_NULL_HANDLE )
+    , deviceProperties{}
+    , memoryProperties{}
+    , rtPipelineProperties{}
+    , asProperties{}
 {
     std::vector< VkPhysicalDevice > physicalDevices;
     {
@@ -77,6 +81,7 @@ PhysicalDevice::PhysicalDevice( VkInstance instance )
             };
 
             vkGetPhysicalDeviceProperties2( physDevice, &deviceProp2 );
+            deviceProperties = deviceProp2.properties;
             vkGetPhysicalDeviceMemoryProperties( physDevice, &memoryProperties );
 
             break;
@@ -93,6 +98,21 @@ PhysicalDevice::PhysicalDevice( VkInstance instance )
 VkPhysicalDevice PhysicalDevice::Get() const
 {
     return physDevice;
+}
+
+uint32_t PhysicalDevice::GetVendorID() const
+{
+    return deviceProperties.vendorID;
+}
+
+uint32_t PhysicalDevice::GetApiVersion() const
+{
+    return deviceProperties.apiVersion;
+}
+
+const VkPhysicalDeviceProperties& PhysicalDevice::GetProperties() const
+{
+    return deviceProperties;
 }
 
 uint32_t PhysicalDevice::GetMemoryTypeIndex( uint32_t memoryTypeBits,

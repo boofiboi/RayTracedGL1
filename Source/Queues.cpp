@@ -28,6 +28,81 @@ uint32_t Queues::GetIndexImageAcquire() const
     return indexAcquire;
 }
 
+uint32_t Queues::GetSubIndexGraphics() const
+{
+    return subIndexGraphics;
+}
+
+uint32_t Queues::GetSubIndexCompute() const
+{
+    return subIndexCompute;
+}
+
+uint32_t Queues::GetSubIndexPresent() const
+{
+    return subIndexPresent;
+}
+
+uint32_t Queues::GetSubIndexImageAcquire() const
+{
+    return subIndexAcquire;
+}
+
+bool Queues::HasDedicatedCompute() const
+{
+    return !( indexCompute == indexGraphics && subIndexCompute == subIndexGraphics );
+}
+
+bool Queues::IsPresentQueueAliased() const
+{
+    return ( indexPresent == indexGraphics && subIndexPresent == subIndexGraphics ) ||
+           ( indexPresent == indexCompute && subIndexPresent == subIndexCompute ) ||
+           ( indexPresent == indexTransfer && subIndexPresent == subIndexTransfer );
+}
+
+bool Queues::IsAcquireQueueAliased() const
+{
+    return ( indexAcquire == indexGraphics && subIndexAcquire == subIndexGraphics ) ||
+           ( indexAcquire == indexCompute && subIndexAcquire == subIndexCompute ) ||
+           ( indexAcquire == indexTransfer && subIndexAcquire == subIndexTransfer ) ||
+           ( indexAcquire == indexPresent && subIndexAcquire == subIndexPresent );
+}
+
+uint32_t Queues::GetSlGraphicsQueueFamily() const
+{
+    return slGraphicsFamily;
+}
+
+uint32_t Queues::GetSlGraphicsQueueIndex() const
+{
+    return slGraphicsIndex;
+}
+
+uint32_t Queues::GetSlComputeQueueFamily() const
+{
+    return slComputeFamily;
+}
+
+uint32_t Queues::GetSlComputeQueueIndex() const
+{
+    return slComputeIndex;
+}
+
+uint32_t Queues::GetSlOpticalFlowQueueFamily() const
+{
+    return slOpticalFlowFamily;
+}
+
+uint32_t Queues::GetSlOpticalFlowQueueIndex() const
+{
+    return slOpticalFlowIndex;
+}
+
+bool Queues::HasSlOpticalFlowQueue() const
+{
+    return hasSlOpticalFlow;
+}
+
 VkQueue Queues::GetGraphics() const
 {
     return graphics;
@@ -53,7 +128,10 @@ VkQueue Queues::GetImageAcquireQueue() const
     return acquire;
 }
 
-Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFrameGeneration )
+Queues::Queues( VkPhysicalDevice          physDevice,
+                VkSurfaceKHR              surface,
+                bool                      enableFrameGeneration,
+                const ExtraQueueRequests& extraQueues )
     : indexGraphics( UINT32_MAX )
     , indexCompute( UINT32_MAX )
     , indexTransfer( UINT32_MAX )
@@ -64,6 +142,13 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
     , subIndexTransfer( 0 )
     , subIndexPresent( 0 )
     , subIndexAcquire( 0 )
+    , slGraphicsFamily( 0 )
+    , slGraphicsIndex( 0 )
+    , slComputeFamily( 0 )
+    , slComputeIndex( 0 )
+    , slOpticalFlowFamily( 0 )
+    , slOpticalFlowIndex( 0 )
+    , hasSlOpticalFlow( false )
     , requestedQueueCounts{}
     , graphics( VK_NULL_HANDLE )
     , compute( VK_NULL_HANDLE )
@@ -79,8 +164,9 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
     vkGetPhysicalDeviceQueueFamilyProperties(
         physDevice, &queueFamilyCount, queueFamilyProperties.data() );
 
-    uint32_t dedicatedCompute = UINT32_MAX;
+    uint32_t dedicatedCompute  = UINT32_MAX;
     uint32_t dedicatedTransfer = UINT32_MAX;
+    uint32_t opticalFlowFamily = UINT32_MAX;
 
     std::vector< VkBool32 > presentSupported( queueFamilyCount, VK_FALSE );
 
@@ -88,12 +174,22 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
     {
         auto flags = queueFamilyProperties[ i ].queueFlags;
 
-        VkResult r = vkGetPhysicalDeviceSurfaceSupportKHR(
-            physDevice, i, surface, &presentSupported[ i ] );
-        VK_CHECKERROR( r );
+        if( surface != VK_NULL_HANDLE )
+        {
+            VkResult r = vkGetPhysicalDeviceSurfaceSupportKHR(
+                physDevice, i, surface, &presentSupported[ i ] );
+            VK_CHECKERROR( r );
+        }
+#ifdef RG_USE_SURFACE_WIN32
+        else
+        {
+            presentSupported[ i ] = vkGetPhysicalDeviceWin32PresentationSupportKHR( physDevice, i );
+        }
+#endif
 
-        if( ( flags & VK_QUEUE_GRAPHICS_BIT ) != 0 && ( flags & VK_QUEUE_COMPUTE_BIT ) != 0 &&
-            ( flags & VK_QUEUE_TRANSFER_BIT ) != 0 && presentSupported[ i ] )
+        if( indexGraphics == UINT32_MAX && ( flags & VK_QUEUE_GRAPHICS_BIT ) != 0 &&
+            ( flags & VK_QUEUE_COMPUTE_BIT ) != 0 && ( flags & VK_QUEUE_TRANSFER_BIT ) != 0 &&
+            presentSupported[ i ] )
         {
             indexGraphics = i;
         }
@@ -108,51 +204,44 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
         {
             dedicatedTransfer = i;
         }
+
+#ifdef VK_QUEUE_OPTICAL_FLOW_BIT_NV
+        if( opticalFlowFamily == UINT32_MAX && ( flags & VK_QUEUE_OPTICAL_FLOW_BIT_NV ) != 0 )
+        {
+            opticalFlowFamily = i;
+        }
+#endif
     }
 
     assert( indexGraphics != UINT32_MAX );
 
+    uint32_t allocated[ 16 ] = {};
+
+    auto takeQueue = [ & ]( uint32_t family ) -> uint32_t {
+        if( family < 16 && allocated[ family ] < queueFamilyProperties[ family ].queueCount )
+        {
+            return allocated[ family ]++;
+        }
+        return 0;
+    };
+
     if( !enableFrameGeneration )
     {
-        indexCompute = ( dedicatedCompute != UINT32_MAX ) ? dedicatedCompute : indexGraphics;
+        indexCompute  = ( dedicatedCompute != UINT32_MAX ) ? dedicatedCompute : indexGraphics;
         indexTransfer = ( dedicatedTransfer != UINT32_MAX ) ? dedicatedTransfer : indexGraphics;
-        indexPresent = indexGraphics;
-        indexAcquire = indexGraphics;
+        indexPresent  = indexGraphics;
+        indexAcquire  = indexGraphics;
 
-        requestedQueueCounts[ indexGraphics ] = 1;
-        if( indexCompute != indexGraphics )
-        {
-            requestedQueueCounts[ indexCompute ] = 1;
-        }
-        if( indexTransfer != indexGraphics && indexTransfer != indexCompute )
-        {
-            requestedQueueCounts[ indexTransfer ] = 1;
-        }
-
-        subIndexGraphics = 0;
-        subIndexCompute = 0;
-        subIndexTransfer = 0;
-        subIndexPresent = 0;
-        subIndexAcquire = 0;
+        subIndexGraphics = takeQueue( indexGraphics );
+        subIndexCompute  = ( indexCompute != indexGraphics ) ? takeQueue( indexCompute ) : subIndexGraphics;
+        subIndexTransfer = ( indexTransfer != indexGraphics && indexTransfer != indexCompute )
+                               ? takeQueue( indexTransfer )
+                               : subIndexGraphics;
+        subIndexPresent  = subIndexGraphics;
+        subIndexAcquire  = subIndexGraphics;
     }
     else
     {
-        // Frame generation: the FFX swapchain replacement takes over acquire/present and runs
-        // interpolation workloads. Its queues must be separate from the engine's queues:
-        // a present queue shared with rendering serializes (or deadlocks) frame pacing,
-        // and the async compute queue should be a dedicated compute queue.
-        // See ffxCreateContextDescFrameGenerationSwapChainVK in ffx_api_vk.h.
-        uint32_t allocated[ 16 ] = {};
-
-        auto takeQueue = [ & ]( uint32_t family ) -> uint32_t
-        {
-            if( allocated[ family ] < queueFamilyProperties[ family ].queueCount )
-            {
-                return allocated[ family ]++;
-            }
-            return 0;
-        };
-
         subIndexGraphics = takeQueue( indexGraphics );
 
         if( dedicatedTransfer != UINT32_MAX )
@@ -177,47 +266,85 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
             subIndexCompute = takeQueue( indexGraphics );
         }
 
-        // present queue: needs transfer + present support; prefer a family
-        // that the engine doesn't use (engine: graphics + transfer)
         indexPresent    = UINT32_MAX;
         subIndexPresent = 0;
-        for( uint32_t i = 0; i < queueFamilyCount; i++ )
-        {
-            if( i == indexGraphics || i == indexTransfer )
-            {
-                continue;
-            }
-            if( !presentSupported[ i ] )
-            {
-                continue;
-            }
-            if( ( queueFamilyProperties[ i ].queueFlags & VK_QUEUE_TRANSFER_BIT ) == 0 )
-            {
-                continue;
-            }
-            if( allocated[ i ] >= queueFamilyProperties[ i ].queueCount )
-            {
-                continue;
-            }
 
-            indexPresent    = i;
-            subIndexPresent = takeQueue( i );
-            break;
-        }
-        if( indexPresent == UINT32_MAX )
+        if( allocated[ indexGraphics ] < queueFamilyProperties[ indexGraphics ].queueCount &&
+            presentSupported[ indexGraphics ] )
         {
-            // last resort: a separate queue in the graphics family
             indexPresent    = indexGraphics;
             subIndexPresent = takeQueue( indexGraphics );
         }
 
-        // acquire queue: no capability requirements; prefer a family used by no one
+        if( indexPresent == UINT32_MAX )
+        {
+            for( uint32_t i = 0; i < queueFamilyCount; i++ )
+            {
+                if( i == indexGraphics || i == indexTransfer || i == opticalFlowFamily )
+                {
+                    continue;
+                }
+                if( !presentSupported[ i ] )
+                {
+                    continue;
+                }
+                if( ( queueFamilyProperties[ i ].queueFlags &
+                      ( VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT ) ) !=
+                    ( VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT ) )
+                {
+                    continue;
+                }
+                if( allocated[ i ] >= queueFamilyProperties[ i ].queueCount )
+                {
+                    continue;
+                }
+
+                indexPresent    = i;
+                subIndexPresent = takeQueue( i );
+                break;
+            }
+        }
+
+        if( indexPresent == UINT32_MAX )
+        {
+            for( uint32_t i = 0; i < queueFamilyCount; i++ )
+            {
+                if( i == indexGraphics || i == indexTransfer || i == opticalFlowFamily )
+                {
+                    continue;
+                }
+                if( !presentSupported[ i ] )
+                {
+                    continue;
+                }
+                if( ( queueFamilyProperties[ i ].queueFlags & VK_QUEUE_TRANSFER_BIT ) == 0 )
+                {
+                    continue;
+                }
+                if( allocated[ i ] >= queueFamilyProperties[ i ].queueCount )
+                {
+                    continue;
+                }
+
+                indexPresent    = i;
+                subIndexPresent = takeQueue( i );
+                break;
+            }
+        }
+
+        if( indexPresent == UINT32_MAX )
+        {
+            indexPresent    = indexGraphics;
+            subIndexPresent = takeQueue( indexGraphics );
+        }
+
         indexAcquire    = UINT32_MAX;
         subIndexAcquire = 0;
+
         for( uint32_t i = 0; i < queueFamilyCount; i++ )
         {
             if( i == indexGraphics || i == indexTransfer || i == indexCompute ||
-                i == indexPresent )
+                i == indexPresent || i == opticalFlowFamily )
             {
                 continue;
             }
@@ -230,28 +357,73 @@ Queues::Queues( VkPhysicalDevice physDevice, VkSurfaceKHR surface, bool enableFr
             subIndexAcquire = takeQueue( i );
             break;
         }
-        if( indexAcquire == UINT32_MAX )
+
+        if( indexAcquire == UINT32_MAX && dedicatedTransfer != UINT32_MAX &&
+            allocated[ dedicatedTransfer ] < queueFamilyProperties[ dedicatedTransfer ].queueCount )
         {
-            if( allocated[ indexCompute ] < queueFamilyProperties[ indexCompute ].queueCount )
-            {
-                indexAcquire    = indexCompute;
-                subIndexAcquire = takeQueue( indexCompute );
-            }
-            else
-            {
-                indexAcquire    = indexGraphics;
-                subIndexAcquire = takeQueue( indexGraphics );
-            }
+            indexAcquire    = dedicatedTransfer;
+            subIndexAcquire = takeQueue( dedicatedTransfer );
         }
 
-        for( uint32_t i = 0; i < queueFamilyProperties.size(); i++ )
+        if( indexAcquire == UINT32_MAX &&
+            allocated[ indexCompute ] < queueFamilyProperties[ indexCompute ].queueCount )
         {
-            requestedQueueCounts[ i ] =
-                std::min( allocated[ i ], queueFamilyProperties[ i ].queueCount );
+            indexAcquire    = indexCompute;
+            subIndexAcquire = takeQueue( indexCompute );
+        }
+
+        if( indexAcquire == UINT32_MAX )
+        {
+            indexAcquire    = indexGraphics;
+            subIndexAcquire = takeQueue( indexGraphics );
         }
     }
 
-    for( uint32_t i = 0; i < queueFamilyProperties.size(); i++ )
+    slGraphicsFamily = indexGraphics;
+    slGraphicsIndex  = subIndexGraphics;
+    if( extraQueues.graphics > 0 )
+    {
+        uint32_t avail = ( allocated[ indexGraphics ] < queueFamilyProperties[ indexGraphics ].queueCount )
+                             ? ( queueFamilyProperties[ indexGraphics ].queueCount - allocated[ indexGraphics ] )
+                             : 0;
+        if( avail >= extraQueues.graphics )
+        {
+            slGraphicsIndex = allocated[ indexGraphics ];
+            allocated[ indexGraphics ] += extraQueues.graphics;
+        }
+    }
+
+    slComputeFamily = indexCompute;
+    slComputeIndex  = subIndexCompute;
+    if( extraQueues.compute > 0 )
+    {
+        uint32_t avail = ( allocated[ indexCompute ] < queueFamilyProperties[ indexCompute ].queueCount )
+                             ? ( queueFamilyProperties[ indexCompute ].queueCount - allocated[ indexCompute ] )
+                             : 0;
+        if( avail >= extraQueues.compute )
+        {
+            slComputeIndex = allocated[ indexCompute ];
+            allocated[ indexCompute ] += extraQueues.compute;
+        }
+    }
+
+    if( extraQueues.opticalFlow > 0 && opticalFlowFamily != UINT32_MAX &&
+        opticalFlowFamily < 16 && allocated[ opticalFlowFamily ] == 0 &&
+        queueFamilyProperties[ opticalFlowFamily ].queueCount >= extraQueues.opticalFlow )
+    {
+        slOpticalFlowFamily            = opticalFlowFamily;
+        slOpticalFlowIndex             = 0;
+        allocated[ opticalFlowFamily ] = extraQueues.opticalFlow;
+        hasSlOpticalFlow               = true;
+    }
+
+    for( uint32_t i = 0; i < queueFamilyProperties.size() && i < 16; i++ )
+    {
+        requestedQueueCounts[ i ] =
+            std::min( allocated[ i ], queueFamilyProperties[ i ].queueCount );
+    }
+
+    for( uint32_t i = 0; i < queueFamilyProperties.size() && i < 16; i++ )
     {
         if( requestedQueueCounts[ i ] > 0 )
         {
@@ -273,7 +445,7 @@ std::vector< VkDeviceQueueCreateInfo > Queues::GetDeviceQueueCreateInfos() const
 {
     std::vector< VkDeviceQueueCreateInfo > infos;
 
-    for( uint32_t i = 0; i < queueFamilyProperties.size(); i++ )
+    for( uint32_t i = 0; i < queueFamilyProperties.size() && i < 16; i++ )
     {
         if( requestedQueueCounts[ i ] > 0 )
         {

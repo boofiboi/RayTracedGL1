@@ -22,6 +22,7 @@
 
 #include <RTGL1/RTGL1.h>
 
+#include <chrono>
 #include <memory>
 
 // clang-format off
@@ -57,7 +58,8 @@
 #else
     #include "UpscalerFSR3.h"
 #endif
-#include "FrameGeneratorFSR3.h"
+#include "FSR3FrameGeneration.h"
+#include "DLSSGFrameGeneration.h"
 #include "FrameState.h"
 #include "PortalList.h"
 #include "RestirBuffers.h"
@@ -115,8 +117,9 @@ public:
 
     bool IsSuspended() const;
     bool IsUpscaleTechniqueAvailable( RgRenderUpscaleTechnique technique ) const;
-    bool IsFrameGenerationAvailable() const;
-    bool IsDlssgAvailable() const;
+    bool     IsFrameGenerationAvailable() const;
+    bool     IsDlssgAvailable() const;
+    uint32_t GetDlssgMaxGeneratedFrames() const;
     bool IsExportActive() const;
     bool ReadFramebuffer( RgCaptureTarget target,
                           void*           pDstPixelsRGBA8,
@@ -169,7 +172,8 @@ private:
 
     void FillUniform( ShGlobalUniform* gu, const RgDrawFrameInfo& drawInfo ) const;
 
-    IUpscaler*      GetActiveUpscaler() const;
+    IUpscaler*       GetActiveUpscaler() const;
+    IFrameGenerator* SelectFrameGenerator( bool wantFg, bool wantDlss ) const;
 
     VkCommandBuffer BeginFrame( const RgStartFrameInfo& info );
     void            Render( VkCommandBuffer cmd, const RgDrawFrameInfo& drawInfo );
@@ -186,22 +190,20 @@ private:
     VkInstance   instance;
     VkDevice     device;
     VkSurfaceKHR surface;
+    uint32_t     instanceApiVersion{ VK_API_VERSION_1_2 };
 
     FrameState currentFrameState;
 
-    // incremented every rendered frame
     uint32_t frameId;
 
-    // frame generation was requested for the previous frame (BeginFrame uses it for vsync)
-    bool frameGenerationActive;
-    // set when a stale frame was presented (level transitions); the next rendered
-    // frame starts with a clean upscaler / frame-generation history
-    bool forceUpscalerReset{ false };
+    bool     frameGenerationActive;
+    bool     frameGenWantedDlss{ false };
+    uint32_t frameGenNumGenerated{ 1 };
+    bool     forceUpscalerReset{ false };
     mutable bool forceHistoryReset{ false };
 
     VkFence     frameFences[ MAX_FRAMES_IN_FLIGHT ]              = {};
     VkSemaphore imageAvailableSemaphores[ MAX_FRAMES_IN_FLIGHT ] = {};
-    VkSemaphore renderFinishedSemaphores[ MAX_FRAMES_IN_FLIGHT ]      = {};
     VkSemaphore inFrameSemaphores[ MAX_FRAMES_IN_FLIGHT ]        = {};
 
     bool    waitForOutOfFrameFence;
@@ -236,7 +238,9 @@ private:
     std::shared_ptr< ImageComposition >          imageComposition;
     std::shared_ptr< Bloom >                     bloom;
     std::shared_ptr< IUpscaler >                 upscalerFsr;
-    std::shared_ptr< IFrameGenerator >           frameGenerator;
+    std::shared_ptr< FSR3FrameGeneration >       fsr3FrameGen;
+    std::shared_ptr< DLSSGFrameGeneration >      dlssgFrameGen;
+    IFrameGenerator*                             activeFrameGen{ nullptr };
     std::shared_ptr< DLSS >                      nvDlss;
     std::shared_ptr< Sharpening >                sharpening;
     std::shared_ptr< EffectWipe >                effectWipe;
@@ -283,10 +287,10 @@ private:
 
     double previousFrameTime;
     double currentFrameTime;
-    // post-effect transitions (waves, teleport, tint, ...) must not be driven
-    // by the game clock directly: it is not monotonic, it resets to a small
-    // value on level change / save load. Keeps transitions continuous in such cases.
     double postEffectTimeOffset;
+    std::chrono::steady_clock::time_point lastWallTime{};
+    bool                                  hasLastWallTime{ false };
+    double                                wallTimeDelta{ 1.0 / 60.0 };
 
     bool vsync;
 

@@ -249,10 +249,22 @@ void RTGL1::CommandBufferManager::WaitDeviceIdle()
     {
         preWaitIdle();
     }
-    vkDeviceWaitIdle( device );
+    if( deviceWaitIdle )
+    {
+        deviceWaitIdle();
+    }
+    else
+    {
+        vkDeviceWaitIdle( device );
+    }
 }
 
 void RTGL1::CommandBufferManager::SetPreWaitIdleCallback( std::function< void() > callback )
 {
     preWaitIdle = std::move( callback );
+}
+
+void RTGL1::CommandBufferManager::SetDeviceWaitIdleCallback( std::function< void() > callback )
+{
+    deviceWaitIdle = std::move( callback );
 }

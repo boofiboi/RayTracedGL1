@@ -37,14 +37,17 @@ public:
     PhysicalDevice&  operator=( PhysicalDevice&& other ) noexcept = delete;
 
     VkPhysicalDevice Get() const;
+    uint32_t         GetVendorID() const;
+    uint32_t         GetApiVersion() const;
+    const VkPhysicalDeviceProperties& GetProperties() const;
     uint32_t         GetMemoryTypeIndex( uint32_t memoryTypeBits, VkFlags requirementsMask ) const;
     const VkPhysicalDeviceMemoryProperties&                   GetMemoryProperties() const;
     const VkPhysicalDeviceRayTracingPipelinePropertiesKHR&    GetRTPipelineProperties() const;
     const VkPhysicalDeviceAccelerationStructurePropertiesKHR& GetASProperties() const;
 
 private:
-    // selected physical device
     VkPhysicalDevice                                   physDevice;
+    VkPhysicalDeviceProperties                         deviceProperties;
     VkPhysicalDeviceMemoryProperties                   memoryProperties;
     VkPhysicalDeviceRayTracingPipelinePropertiesKHR    rtPipelineProperties;
     VkPhysicalDeviceAccelerationStructurePropertiesKHR asProperties;
