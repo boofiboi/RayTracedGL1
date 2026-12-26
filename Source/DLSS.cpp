@@ -78,14 +78,22 @@ static const char* GetNgxResultString( NVSDK_NGX_Result result )
         case NVSDK_NGX_Result_FAIL_FeatureNotSupported: return "Feature not supported (NVIDIA RTX GPU required)";
         case NVSDK_NGX_Result_FAIL_PlatformError: return "Platform error (graphics API, driver, or OS error)";
         case NVSDK_NGX_Result_FAIL_FeatureAlreadyExists: return "Feature already exists";
+#if defined( _WIN32 )
         case NVSDK_NGX_Result_FAIL_FeatureNotFound: return "Feature not found (nvngx_dlss.dll missing or unable to load)";
+#else
+        case NVSDK_NGX_Result_FAIL_FeatureNotFound: return "Feature not found (libnvidia-ngx-dlss.so missing or unable to load)";
+#endif
         case NVSDK_NGX_Result_FAIL_InvalidParameter: return "Invalid parameter";
         case NVSDK_NGX_Result_FAIL_ScratchBufferTooSmall: return "Scratch buffer too small";
         case NVSDK_NGX_Result_FAIL_NotInitialized: return "Not initialized";
         case NVSDK_NGX_Result_FAIL_UnsupportedInputFormat: return "Unsupported input format";
         case NVSDK_NGX_Result_FAIL_RWFlagMissing: return "RW flag missing";
         case NVSDK_NGX_Result_FAIL_MissingInput: return "Missing input";
+#if defined( _WIN32 )
         case NVSDK_NGX_Result_FAIL_UnableToInitializeFeature: return "Unable to initialize feature (nvngx_dlss.dll missing or driver incompatible)";
+#else
+        case NVSDK_NGX_Result_FAIL_UnableToInitializeFeature: return "Unable to initialize feature (libnvidia-ngx-dlss.so missing or driver incompatible)";
+#endif
         case NVSDK_NGX_Result_FAIL_OutOfDate: return "Out of date (NVIDIA driver update required)";
         case NVSDK_NGX_Result_FAIL_OutOfGPUMemory: return "Out of GPU memory";
         case NVSDK_NGX_Result_FAIL_UnsupportedFormat: return "Unsupported format";
@@ -226,14 +234,22 @@ bool RTGL1::DLSS::TryInit( VkInstance       instance,
             break;
         }
 #else
-        for( const char* libName : { "libnvidia-ngx-dlss.so.310.9.16", "libnvidia-ngx-dlss.so" } )
+        if( std::filesystem::is_directory( dir, ec ) )
         {
-            std::filesystem::path p = std::filesystem::path( dir ) / libName;
-            if( std::filesystem::exists( p, ec ) )
+            for( const auto& entry : std::filesystem::directory_iterator( dir, ec ) )
             {
-                dllFound = true;
-                debug::Info( "DLSS: Found {} at: {}", libName, p.string() );
-                break;
+                if( !entry.is_regular_file( ec ) )
+                {
+                    continue;
+                }
+                const std::string name = entry.path().filename().string();
+                if( name == "libnvidia-ngx-dlss.so" ||
+                    name.starts_with( "libnvidia-ngx-dlss.so." ) )
+                {
+                    dllFound = true;
+                    debug::Info( "DLSS: Found {} at: {}", name, entry.path().string() );
+                    break;
+                }
             }
         }
         if( dllFound )
@@ -245,7 +261,11 @@ bool RTGL1::DLSS::TryInit( VkInstance       instance,
 
     if( !dllFound )
     {
+#if defined( _WIN32 )
         debug::Warning( "DLSS: nvngx_dlss.dll not found in search paths" );
+#else
+        debug::Warning( "DLSS: libnvidia-ngx-dlss.so not found in search paths" );
+#endif
         for( const auto& dir : searchDirs )
         {
             std::filesystem::path p( dir );
