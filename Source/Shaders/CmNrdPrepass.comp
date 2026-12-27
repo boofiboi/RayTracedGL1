@@ -7,6 +7,7 @@
 #include "Random.h"
 #include "BRDF.h"
 #include "Light.h"
+#include "NrdCommon.h"
 
 layout(local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X, local_size_y = COMPUTE_COMPOSE_GROUP_SIZE_Y, local_size_z = 1) in;
 
@@ -14,37 +15,6 @@ layout(push_constant) uniform NrdPrepassPush_BT
 {
     uint denoiserType;
 } push;
-
-vec3 encodeNrdNormalRoughness101010(vec3 n, float roughness)
-{
-    n /= abs(n.x) + abs(n.y) + abs(n.z);
-
-    vec3 r;
-    r.y = n.y * 0.5 + 0.5;
-    r.x = n.x * 0.5 + r.y;
-    r.y -= n.x * 0.5;
-
-    roughness = max(roughness, 1.5 / 512.0);
-    float s = n.z < 0.0 ? -roughness : roughness;
-    r.z = s * 0.5 + 0.5;
-
-    return r;
-}
-
-vec3 linearToYCoCg(vec3 c)
-{
-    float Y = dot(c, vec3(0.25, 0.5, 0.25));
-    float Co = dot(c, vec3(0.5, 0.0, -0.5));
-    float Cg = dot(c, vec3(-0.25, 0.5, -0.25));
-    return vec3(Y, Co, Cg);
-}
-
-float getReblurNormHitDist(float hitDist, float viewZ, float roughness)
-{
-    float smc = (1.0 - exp2(-200.0 * roughness * roughness)) * sqrt(clamp(roughness, 0.0, 1.0));
-    float f = (120.0 + viewZ * 0.1) * mix(20.0, 1.0, smc);
-    return clamp(max(hitDist / max(f, 1e-4), 1e-4), 1e-4, 1.0);
-}
 
 void evalLightDemodLum(
     const ShLightEncoded encoded,
@@ -67,7 +37,7 @@ void evalLightDemodLum(
     }
 
     const vec3 diff = irr * evalBRDFLambertian(1.0);
-    const vec3 spec = demodulateSpecular(irr * evalBRDFSmithGGX(surfNormal, toViewer, lightDir, roughness, specColor), specColor);
+    const vec3 spec = irr * evalBRDFSmithGGX(surfNormal, toViewer, lightDir, roughness, specColor);
 
     outDiffLum = max(0.0, getLuminance(diff));
     outSpecLum = max(0.0, getLuminance(spec));
@@ -75,6 +45,7 @@ void evalLightDemodLum(
 
 void computeHistoryConfidence(
     const ivec2 cbp,
+    const uint denoiserType,
     float curDiffLum,
     float curSpecLum,
     out float outDiffConf,
@@ -153,21 +124,31 @@ void computeHistoryConfidence(
         }
     }
 
-    const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-6;
-    const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-6;
+    const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-4;
+    const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-4;
 
     const float diffRel = diffDelta / diffDenom;
     const float specRel = specDelta / specDenom;
 
-    outDiffConf = clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0);
-    outSpecConf = clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0);
+    float dConf = clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0);
+    float sConf = clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0);
+
+    if (denoiserType != 0)
+    {
+        dConf *= dConf;
+        sConf *= sConf;
+    }
+
+    const float minConf = clamp(globalUniform.nrdHitDistParams.w, 0.0, 0.5);
+    outDiffConf = max(dConf, minConf);
+    outSpecConf = max(sConf, minConf);
 }
 
 void main()
 {
     const ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
 
-    if(pix.x >= uint(globalUniform.renderWidth) || pix.y >= uint(globalUniform.renderHeight))
+    if (pix.x >= uint(globalUniform.renderWidth) || pix.y >= uint(globalUniform.renderHeight))
     {
         return;
     }
@@ -177,89 +158,132 @@ void main()
         globalUniform.frameId != 0 &&
         (globalUniform.changedLightCountCur != 0 || globalUniform.changedLightCountPrev != 0);
 
+    if (hasChangedLights)
+    {
+        float diffConf;
+        float specConf;
+        const bool skyForConf = isSkyPix(cbp);
+        const float curDiffLum = skyForConf ? 0.0 : max(0.0, getLuminance(texelFetchUnfilteredDirect(cbp) + texelFetchUnfilteredIndir(cbp)));
+        const float curSpecLum = skyForConf ? 0.0 : max(0.0, getLuminance(texelFetchUnfilteredSpecular(cbp)));
+        computeHistoryConfidence(cbp, push.denoiserType, curDiffLum, curSpecLum, diffConf, specConf);
+        imageStore(framebufNrdDiffConfidence, pix, vec4(diffConf, 0.0, 0.0, 0.0));
+        imageStore(framebufNrdSpecConfidence, pix, vec4(specConf, 0.0, 0.0, 0.0));
+    }
+
     bool isSky = isSkyPix(cbp);
-    if(isSky)
+    if (isSky)
     {
         imageStore(framebufNrdDiffuseHitDist, pix, vec4(0.0));
         imageStore(framebufNrdSpecularHitDist, pix, vec4(0.0));
-        imageStore(framebufNrdNormalRoughness, pix, vec4(encodeNrdNormalRoughness101010(vec3(0.0, 0.0, 1.0), 1.0), 0.0));
-        imageStore(framebufNrdViewZ, pix, vec4(1000000.0, 0.0, 0.0, 0.0));
-        if(hasChangedLights)
-        {
-            imageStore(framebufNrdDiffConfidence, pix, vec4(1.0, 0.0, 0.0, 0.0));
-            imageStore(framebufNrdSpecConfidence, pix, vec4(1.0, 0.0, 0.0, 0.0));
-        }
+        imageStore(framebufNrdNormalRoughness, pix, packNrdNormalRoughness(vec3(0.0, 0.0, 1.0), 1.0, NRD_MATERIAL_ID_DEFAULT));
+        imageStore(framebufNrdViewZ, pix, vec4(globalUniform.rayLength * 2.0, 0.0, 0.0, 0.0));
         return;
     }
 
     vec3 normal = texelFetchNormal(cbp);
-    float roughness = texelFetch(framebufMetallicRoughness_Sampler, cbp, 0).g;
+    const vec2 mr = texelFetch(framebufMetallicRoughness_Sampler, cbp, 0).rg;
+    float metallic = mr.r;
+    float alphaRoughness = mr.g;
 
-    if(dot(normal, normal) < 1e-4)
+    if (dot(normal, normal) < 1e-4)
     {
         normal = vec3(0.0, 0.0, 1.0);
-        roughness = 1.0;
+        alphaRoughness = 1.0;
     }
     else
     {
         normal = normalize(normal);
     }
 
-    float depth = texelFetch(framebufDepthWorld_Sampler, cbp, 0).r;
-    vec3 worldPos = texelFetch(framebufSurfacePosition_Sampler, cbp, 0).xyz;
-    float viewZ = max(abs((globalUniform.view * vec4(worldPos, 1.0)).z), 0.01);
+    const vec4 surfPosRaw = texelFetch(framebufSurfacePosition_Sampler, cbp, 0);
+    const vec3 worldPos = surfPosRaw.xyz;
+    const uint instCustomIndex = floatBitsToUint(surfPosRaw.a);
+    const float actualViewZ = max(abs((globalUniform.view * vec4(worldPos, 1.0)).z), 0.01);
 
-    vec4 viewDirRay = texelFetch(framebufViewDirection_Sampler, cbp, 0);
-    float hitDist = max(viewDirRay.w, 0.0);
-    if(hitDist <= 0.0 || isnan(hitDist) || isinf(hitDist) || hitDist >= 9000.0)
+    const vec4 viewDirRay = texelFetch(framebufViewDirection_Sampler, cbp, 0);
+    const vec3 V = safeNormalize(-viewDirRay.xyz);
+
+    float indirHitDist = viewDirRay.w;
+    if (indirHitDist <= 0.0 || isnan(indirHitDist) || isinf(indirHitDist))
     {
-        hitDist = depth;
+        indirHitDist = globalUniform.rayLength;
+    }
+    const float specHitDist = clamp(indirHitDist, 0.01, globalUniform.rayLength);
+
+    const vec3 directDiff = texelFetchUnfilteredDirect(cbp);
+    const vec3 indirDiff = texelFetchUnfilteredIndir(cbp);
+    const vec3 rawSpec = texelFetchUnfilteredSpecular(cbp);
+
+    const vec2 directHitInfo = texelFetch(framebufDirectHitDist_Sampler, cbp, 0).rg;
+    const float signedDirectHitDist = directHitInfo.r;
+    const float unshadowedDirectDiffLum = max(directHitInfo.g, 0.0);
+    const float directDiffLum = max(getLuminance(directDiff), 0.0);
+    const float indirDiffLum = max(getLuminance(indirDiff), 0.0);
+
+    float diffHitDist = specHitDist;
+    if (signedDirectHitDist < 0.0)
+    {
+        const float occluderDist = clamp(-signedDirectHitDist, 0.01, globalUniform.rayLength);
+        const float w = unshadowedDirectDiffLum / (unshadowedDirectDiffLum + indirDiffLum + NRD_EPS_VAL);
+        diffHitDist = mix(specHitDist, occluderDist, w);
+    }
+    else if (signedDirectHitDist > 0.0)
+    {
+        const float lightDist = clamp(signedDirectHitDist, 0.01, globalUniform.rayLength);
+        const float w = min(directDiffLum / (directDiffLum + indirDiffLum + NRD_EPS_VAL), 0.5);
+        diffHitDist = mix(specHitDist, lightDist, w);
     }
 
-    vec3 directDiff = texelFetchUnfilteredDirect(cbp);
-    vec3 indirDiff = texelFetchUnfilteredIndir(cbp);
-    vec3 diffRadiance = directDiff + indirDiff;
-    vec3 specRadiance = texelFetchUnfilteredSpecular(cbp);
+    const vec3 albedo = texelFetch(framebufAlbedo_Sampler, pix, 0).rgb;
+    vec3 diffFactor;
+    vec3 specFactor;
+    vec3 ro_d;
+    nrdMaterialFactors(normal, V, albedo, metallic, alphaRoughness, diffFactor, specFactor, ro_d);
 
-    if(any(isnan(diffRadiance)) || any(isinf(diffRadiance)))
+    vec3 diffRadiance = (directDiff + indirDiff) * ro_d / diffFactor;
+    vec3 specRadiance = rawSpec / specFactor;
+
+    if (any(isnan(diffRadiance)) || any(isinf(diffRadiance)))
     {
         diffRadiance = vec3(0.0);
     }
-    if(any(isnan(specRadiance)) || any(isinf(specRadiance)))
+    if (any(isnan(specRadiance)) || any(isinf(specRadiance)))
     {
         specRadiance = vec3(0.0);
     }
-    diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(256.0));
-    specRadiance = clamp(specRadiance, vec3(0.0), vec3(256.0));
 
     vec4 outDiffHitDist;
     vec4 outSpecHitDist;
 
-    if(push.denoiserType == 0)
+    if (push.denoiserType == 0)
     {
-        float normDiffHitDist = getReblurNormHitDist(hitDist, viewZ, 1.0);
-        float normSpecHitDist = getReblurNormHitDist(hitDist, viewZ, roughness);
+        diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(NRD_FP16_MAX_VAL));
+        specRadiance = clamp(specRadiance, vec3(0.0), vec3(NRD_FP16_MAX_VAL));
 
-        outDiffHitDist = vec4(linearToYCoCg(diffRadiance), normDiffHitDist);
-        outSpecHitDist = vec4(linearToYCoCg(specRadiance), normSpecHitDist);
+        const float linearRoughness = alphaToNrdLinearRoughness(alphaRoughness);
+        const float normDiffHitDist = nrdGetReblurNormHitDist(diffHitDist, actualViewZ, globalUniform.nrdHitDistParams.xyz, 1.0);
+        const float normSpecHitDist = nrdGetReblurNormHitDist(specHitDist, actualViewZ, globalUniform.nrdHitDistParams.xyz, linearRoughness);
+
+        outDiffHitDist = vec4(nrdLinearToYCoCg(diffRadiance), normDiffHitDist);
+        outSpecHitDist = vec4(nrdLinearToYCoCg(specRadiance), normSpecHitDist);
     }
     else
     {
-        outDiffHitDist = vec4(diffRadiance, hitDist);
-        outSpecHitDist = vec4(specRadiance, hitDist);
+        diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
+        specRadiance = clamp(specRadiance, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
+
+        outDiffHitDist = vec4(diffRadiance, clamp(diffHitDist, 0.0, NRD_FP16_MAX_VAL));
+        outSpecHitDist = vec4(specRadiance, clamp(specHitDist, 0.0, NRD_FP16_MAX_VAL));
     }
 
     imageStore(framebufNrdDiffuseHitDist, pix, outDiffHitDist);
     imageStore(framebufNrdSpecularHitDist, pix, outSpecHitDist);
-    imageStore(framebufNrdNormalRoughness, pix, vec4(encodeNrdNormalRoughness101010(normal, roughness), 0.0));
-    imageStore(framebufNrdViewZ, pix, vec4(viewZ, 0.0, 0.0, 0.0));
 
-    if(hasChangedLights)
+    const bool isPsr = !wasOnlyPrimary(texelFetch(framebufThroughput_Sampler, cbp, 0).a);
+    if (!isPsr)
     {
-        float diffConf;
-        float specConf;
-        computeHistoryConfidence(cbp, max(0.0, getLuminance(max(directDiff, vec3(0.0)))), max(0.0, getLuminance(specRadiance)), diffConf, specConf);
-        imageStore(framebufNrdDiffConfidence, pix, vec4(diffConf, 0.0, 0.0, 0.0));
-        imageStore(framebufNrdSpecConfidence, pix, vec4(specConf, 0.0, 0.0, 0.0));
+        const float matId = getNrdMaterialId(metallic, instCustomIndex);
+        imageStore(framebufNrdNormalRoughness, pix, packNrdNormalRoughness(normal, alphaRoughness, matId));
+        imageStore(framebufNrdViewZ, pix, vec4(actualViewZ, 0.0, 0.0, 0.0));
     }
 }

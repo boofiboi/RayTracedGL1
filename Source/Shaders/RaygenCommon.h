@@ -319,10 +319,10 @@ vec3 getSky( vec3 direction )
 #define SHADOW_RAY_EPS       0.01
 #define RAY_ORIGIN_LEAK_BIAS 0.01    // offset a bit towards a viewer to prevent light leaks from the other side of polygons
 
-bool traceShadowRay(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreFirstPersonViewer /* = false */)
+bool traceShadowRay(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreFirstPersonViewer)
 {
-    // prepare shadow payload
-    g_payloadShadow.isShadowed = 1;  
+    g_payloadShadow.isShadowed = 1;
+    g_payloadShadow.hitDistance = MAX_RAY_LENGTH;
 
     uint cullMask = getShadowCullMask(surfInstCustomIndex);
 
@@ -333,17 +333,55 @@ bool traceShadowRay(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreF
 
     vec3 l = end - start;
     float maxDistance = length(l);
+    if (maxDistance <= SHADOW_RAY_EPS + 0.001)
+    {
+        return false;
+    }
     l /= maxDistance;
 
     traceRayEXT(
         topLevelAS,
         gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsTerminateOnFirstHitEXT,
         cullMask,
-        0, 0, 	// sbtRecordOffset, sbtRecordStride
-        SBT_INDEX_MISS_SHADOW, 		// shadow missIndex
+        0, 0,
+        SBT_INDEX_MISS_SHADOW,
         start, 0.001, l, maxDistance - SHADOW_RAY_EPS,
         PAYLOAD_INDEX_SHADOW);
 
+    return g_payloadShadow.isShadowed == 1;
+}
+
+bool traceShadowRayWithDistance(uint surfInstCustomIndex, vec3 start, vec3 end, bool ignoreFirstPersonViewer, out float out_hitDistance)
+{
+    g_payloadShadow.isShadowed = 1;
+    g_payloadShadow.hitDistance = MAX_RAY_LENGTH;
+
+    uint cullMask = getShadowCullMask(surfInstCustomIndex);
+
+    if (ignoreFirstPersonViewer)
+    {
+        cullMask &= ~INSTANCE_MASK_FIRST_PERSON_VIEWER;
+    }
+
+    vec3 l = end - start;
+    float maxDistance = length(l);
+    if (maxDistance <= SHADOW_RAY_EPS + 0.001)
+    {
+        out_hitDistance = 0.0;
+        return false;
+    }
+    l /= maxDistance;
+
+    traceRayEXT(
+        topLevelAS,
+        0,
+        cullMask,
+        SBT_INDEX_HITGROUP_SHADOW_OFFSET, 0,
+        SBT_INDEX_MISS_SHADOW,
+        start, 0.001, l, maxDistance - SHADOW_RAY_EPS,
+        PAYLOAD_INDEX_SHADOW);
+
+    out_hitDistance = g_payloadShadow.hitDistance;
     return g_payloadShadow.isShadowed == 1;
 }
 
@@ -356,6 +394,18 @@ float traceVisibility(const Surface surf, const vec3 lightPosition, uint lightIn
     const bool ignoreFirstPersonViewer = (globalUniform.lightIndexIgnoreFPVShadows == lightIndex);
 
     const bool isShadowed = traceShadowRay(surf.instCustomIndex, start, end, ignoreFirstPersonViewer);
+    return float(!isShadowed);
+}
+
+float traceVisibilityWithDistance(const Surface surf, const vec3 lightPosition, uint lightIndex, out float out_hitDistance)
+{
+    const float originBias = max(RAY_ORIGIN_LEAK_BIAS, max(abs(surf.position.x), max(abs(surf.position.y), abs(surf.position.z))) * 1e-5);
+    const vec3 start = surf.position + (surf.toViewerDir + surf.normal) * originBias;
+    const vec3 end = lightPosition;
+
+    const bool ignoreFirstPersonViewer = (globalUniform.lightIndexIgnoreFPVShadows == lightIndex);
+
+    const bool isShadowed = traceShadowRayWithDistance(surf.instCustomIndex, start, end, ignoreFirstPersonViewer, out_hitDistance);
     return float(!isShadowed);
 }
 #endif // LIGHT_SAMPLE_METHOD != LIGHT_SAMPLE_METHOD_NONE
@@ -491,22 +541,21 @@ bool testSurfaceForReuse(
     float curDepth, float otherDepth,
     const vec3 curNormal, const vec3 otherNormal)
 {
-    const float DepthThreshold = 0.1;
-    const float NormalThreshold = 0.5;
+    const float DepthThreshold = 0.05;
+    const float NormalThreshold = 0.85;
 
     return 
         testPixInRenderArea(otherPix, curChRenderArea) &&
-        (abs(curDepth - otherDepth) / abs(curDepth) < DepthThreshold) &&
+        (abs(curDepth - otherDepth) / max(abs(curDepth), 1e-4) < DepthThreshold) &&
         (dot(curNormal, otherNormal) > NormalThreshold);
 }
 
-// Select light in screen-space for direct illumination
 Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, const vec2 pointRnd)
 {
     #define TEMPORAL_SAMPLES 1
     #define TEMPORAL_RADIUS 2
     #define SPATIAL_SAMPLES 8
-    #define SPATIAL_RADIUS 30
+    const vec2 spatialRadius = vec2(10.0, 20.0);
 
     const ivec3 chRenderArea = getCheckerboardedRenderArea(pix); // assuming that pix is checkerboarded
     const float motionZ = texelFetch(framebufMotion_Sampler, pix, 0).z;
@@ -566,9 +615,8 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
 
     for (int pixIndex = 0; pixIndex < SPATIAL_SAMPLES; pixIndex++)
     {
-        // TODO: need low discrepancy noise
         vec2 rndOffset = rnd8_4(seed, salt++).xy * 2.0 - 1.0;
-        ivec2 pp = pix + ivec2(rndOffset * SPATIAL_RADIUS);
+        ivec2 pp = pix + ivec2(rndOffset * spatialRadius);
 
         {
             const float depthOther = texelFetch(framebufDepthWorld_Sampler, pp, 0).r;
@@ -583,11 +631,16 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
         }
 
         Reservoir spatial = imageLoadReservoirInitial(pp);
+        float spatialTargetPdf_curSurf = 0.0;
+        if (spatial.selected != LIGHT_INDEX_NONE)
+        {
+            spatialTargetPdf_curSurf = targetPdfForLightSample(spatial.selected, surf, pointRnd);
+        }
 
         float rnd = rnd16(seed, salt++);
-        updateCombinedReservoir(
+        updateCombinedReservoir_newSurf(
             combined, 
-            spatial, rnd);
+            spatial, spatialTargetPdf_curSurf, rnd);
     }
 
 
@@ -640,11 +693,19 @@ void traceDirectIllumination( const Surface   surf,
                               out float       out_distance,
                               out vec3        out_diffuse,
                               out vec3        out_specular
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+                              , out float out_unshadowedDiffLum
+    #endif
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_VOLUME
                               , inout vec3 out_lightdirection
     #endif
                               )
 {    
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+    out_distance = 0.0;
+    out_unshadowedDiffLum = 0.0;
+    #endif
+
     const LightSample light = sampleLight(lightSources[reservoir.selected], surf.position, pointRnd);
     shade(surf, light, calcSelectedSampleWeight(reservoir), out_diffuse, out_specular);
     
@@ -656,18 +717,33 @@ void traceDirectIllumination( const Surface   surf,
 
     if (bounceIndex < globalUniform.maxBounceShadowsLights)
     {
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+        const float unshadowedDiffLum = getLuminance(min(out_diffuse, vec3(256.0)));
+        float occluderDist;
+        float visibility = traceVisibilityWithDistance(surf, light.position, reservoir.selected, occluderDist);
+
+        out_diffuse  *= visibility;
+        out_specular *= visibility;
+        out_unshadowedDiffLum = unshadowedDiffLum;
+        float lightDist = min(length(light.position - surf.position), MAX_RAY_LENGTH);
+        out_distance = visibility < 0.5 ? -max(occluderDist, 0.01) : lightDist;
+    #else
         float visibility = traceVisibility(surf, light.position, reservoir.selected);
 
         out_diffuse  *= visibility;
         out_specular *= visibility;
-
-    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
-        out_distance = length(light.position - surf.position);
     #endif
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_VOLUME
         out_lightdirection = safeNormalize( surf.position - light.position );
     #endif
     }
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+    else
+    {
+        out_unshadowedDiffLum = getLuminance(min(out_diffuse, vec3(256.0)));
+        out_distance = min(length(light.position - surf.position), MAX_RAY_LENGTH);
+    }
+    #endif
 
     if (reservoir.selected != LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
     {
@@ -680,14 +756,15 @@ void traceDirectIllumination( const Surface   surf,
     #endif
     }
 }
-#endif // LIGHT_SAMPLE_METHOD != LIGHT_SAMPLE_METHOD_NONE
+#endif
 
 
 #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
-Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface surf, out float out_distance, out vec3 out_diffuse, out vec3 out_specular)
+Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface surf, out float out_distance, out float out_unshadowedDiffLum, out vec3 out_diffuse, out vec3 out_specular)
 {
     out_diffuse = out_specular = vec3(0.0);
-    out_distance = MAX_RAY_LENGTH;
+    out_distance = 0.0;
+    out_unshadowedDiffLum = 0.0;
 
     if (!isDirectIlluminationValid(0))
     {
@@ -701,7 +778,7 @@ Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface su
         return emptyReservoir();
     } 
 
-    traceDirectIllumination(surf, reservoir, pointRnd, 0, out_distance, out_diffuse, out_specular);
+    traceDirectIllumination(surf, reservoir, pointRnd, 0, out_distance, out_diffuse, out_specular, out_unshadowedDiffLum);
     return reservoir;
 }
 #endif

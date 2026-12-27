@@ -821,6 +821,20 @@ void RTGL1::GltfImporter::UploadToScene( VkCommandBuffer           cmd,
             auto matinfo = UploadTextures(
                 cmd, frameIndex, srcPrim.material, textureManager, gltfFolder, gltfPath );
 
+            if( matinfo.pTextureName.empty() &&
+                matinfo.color == Utils::PackColor( 255, 255, 255, 255 ) &&
+                std::abs( matinfo.metallicFactor ) < 1e-3f &&
+                std::abs( matinfo.roughnessFactor - 1.0f ) < 1e-3f &&
+                !primitiveExtra.isGlass &&
+                !primitiveExtra.isMirror &&
+                !primitiveExtra.isWater &&
+                !primitiveExtra.isSkyVisibility &&
+                !primitiveExtra.isAcid &&
+                !primitiveExtra.isThinMedia )
+            {
+                continue;
+            }
+
             auto primname = std::to_string( i );
 
             RgEditorInfo editorInfo = {};

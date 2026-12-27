@@ -62,6 +62,7 @@ struct ShPayload
 struct ShPayloadShadow
 {
     uint    isShadowed;
+    float   hitDistance;
 };
 
 struct ShHitInfo

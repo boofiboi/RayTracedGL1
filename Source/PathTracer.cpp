@@ -223,6 +223,9 @@ void PathTracer::TraceReflectionRefractionRays( const TraceParams& params )
         FI::FB_IMAGE_INDEX_WATER_PARAMS,
         FI::FB_IMAGE_INDEX_SCREEN_EMIS_R_T,
         FI::FB_IMAGE_INDEX_ACID_FOG_R_T,
+        FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
+        FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
+        FI::FB_IMAGE_INDEX_PRE_FINAL_PREV,
     };
     params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
 
@@ -264,6 +267,7 @@ void PathTracer::TraceDirectllumination( const TraceParams& params )
         FI::FB_IMAGE_INDEX_DEPTH_GRAD,
         FI::FB_IMAGE_INDEX_SURFACE_POSITION,
         FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
+        FI::FB_IMAGE_INDEX_DIRECT_HIT_DIST,
     };
     params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
 

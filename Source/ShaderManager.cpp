@@ -50,6 +50,7 @@ static ShaderModuleDefinition G_SHADERS[] =
     { "RMiss",                      "RtMiss.rmiss.spv"                      },
     { "RMissShadow",                "RtMissShadowCheck.rmiss.spv"           },
     { "RClsOpaque",                 "RtClsOpaque.rchit.spv"                 },
+    { "RClsShadow",                 "RtClsShadow.rchit.spv"                 },
     { "RAlphaTest",                 "RtAlphaTest.rahit.spv"                 },
     { "CLightGridBuild",            "CmLightGridBuild.comp.spv"             },
     { "CPrepareFinal",              "CmPrepareFinal.comp.spv"               },

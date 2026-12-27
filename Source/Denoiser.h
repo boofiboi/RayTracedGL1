@@ -47,18 +47,25 @@ public:
     Denoiser& operator=( const Denoiser& other ) = delete;
     Denoiser& operator=( Denoiser&& other ) noexcept = delete;
 
+    void UpdatePerFrameSettings( double wallTimeDelta, float worldScale );
+    void FillUniformHitDistParams( float outParams[ 4 ] ) const;
+
     void Denoise( VkCommandBuffer cmd,
                   uint32_t frameIndex,
                   const std::shared_ptr< const GlobalUniform >& uniform,
                   const LightManager& lightManager,
                   RgFloat2D jitter,
+                  double wallTimeDelta,
                   bool resetAccumulation );
 
     void OnShaderReload( const ShaderManager* shaderManager ) override;
+    void OnFramebuffersPreDestroy() override;
     void OnFramebuffersSizeChange( const ResolutionState& resolutionState ) override;
 
     void SetMethod( NrdDenoiserMethod method );
     NrdDenoiserMethod GetMethod() const;
+
+    bool& GetAdaptiveAccumulation();
 
 #ifdef RG_USE_NVIDIA_NRD
     nrd::ReblurSettings& GetReblurSettings();
@@ -89,12 +96,15 @@ private:
 
     NrdDenoiserMethod currentMethod;
     NrdDenoiserMethod initializedMethod;
+    bool adaptiveAccumulation;
+    float smoothedFrameTimeSec;
 
 #ifdef RG_USE_NVIDIA_NRD
     nrd::Integration nrdIntegration;
     nrd::ReblurSettings reblurSettings;
     nrd::RelaxSettings relaxSettings;
     bool nrdInitialized;
+    bool needsClearAndRestart;
 #endif
 };
 

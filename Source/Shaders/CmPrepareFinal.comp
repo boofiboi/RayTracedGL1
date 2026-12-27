@@ -236,5 +236,11 @@ vec3 processDebug(const ivec2 pix, const vec3 fallback)
         return albedo * 0.15;
     }
 
+    else if( ( globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_NRD_VALIDATION ) != 0 )
+    {
+        const vec4 val = texelFetch( framebufNrdValidation_Sampler, pix, 0 );
+        return mix( fallback, val.rgb, val.a );
+    }
+
     return fallback;
 }

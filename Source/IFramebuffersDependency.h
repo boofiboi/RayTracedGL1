@@ -32,6 +32,7 @@ class IFramebuffersDependency
 {
 public:
     virtual ~IFramebuffersDependency()                                              = default;
+    virtual void OnFramebuffersPreDestroy() {}
     virtual void OnFramebuffersSizeChange( const ResolutionState& resolutionState ) = 0;
 };
 

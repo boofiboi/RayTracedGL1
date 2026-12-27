@@ -213,6 +213,7 @@ ShHitInfo getHitInfoPrimaryRay(
 ShHitInfo getHitInfoWithRayCone_ReflectionRefraction(
     const ShPayload pl, const RayCone rayCone,
     const vec3 rayOrigin, const vec3 rayDir, const vec3 viewDir,
+    const mat3 mirrorMatrix,
     in out vec3 virtualPosForMotion,
     out float rayLen,
     out vec2 motion, out float motionDepthLinear, out float motionViewZ,
@@ -308,8 +309,11 @@ ShHitInfo getHitInfoBounce(
 #if defined(HITINFO_INL_RFL)
     virtualPosForMotion += viewDir * rayLen;
 
+    const vec3 worldDeltaPrev    = tr.prevPositions * baryCoords - h.hitPosition;
+    const vec3 virtualPosPrev    = virtualPosForMotion + transpose(mirrorMatrix) * worldDeltaPrev;
+
     const vec4 viewSpacePosCur   = globalUniform.view     * vec4(virtualPosForMotion, 1.0);
-    const vec4 viewSpacePosPrev  = globalUniform.viewPrev * vec4(virtualPosForMotion, 1.0);
+    const vec4 viewSpacePosPrev  = globalUniform.viewPrev * vec4(virtualPosPrev, 1.0);
     const vec4 clipSpacePosCur   = globalUniform.projection     * viewSpacePosCur;
     const vec4 clipSpacePosPrev  = globalUniform.projectionPrev * viewSpacePosPrev;
 

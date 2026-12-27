@@ -62,14 +62,15 @@ bool classicShading_PRIM();
     #define LIGHT_SAMPLE_METHOD (LIGHT_SAMPLE_METHOD_NONE)
 #endif
 #include "RaygenCommon.h"
+#include "NrdCommon.h"
 
 vec2 getMotionVectorForUpscaler(const vec2 motionCurToPrev)
 {
-    if (any(isnan(motionCurToPrev)) || any(isinf(motionCurToPrev)) || any(greaterThan(abs(motionCurToPrev), vec2(1.0))))
+    if (any(isnan(motionCurToPrev)) || any(isinf(motionCurToPrev)))
     {
-        return vec2(0.0);
+        return vec2(2.0);
     }
-    return motionCurToPrev;
+    return clamp(motionCurToPrev, vec2(-4.0), vec2(4.0));
 }
 
 #define UPSCALER_REACTIVITY_REFLREFR 0.8
@@ -135,6 +136,7 @@ void storeSky(
     if (!isFirstPerson)
     {
         imageStore(framebufMotion,          pix, vec4(m, 0.0, 0.0));
+        imageStore(framebufMotionDlss,      getRegularPixFromCheckerboardPix(pix), vec4(getMotionVectorForUpscaler(m), 0.0, 0.0));
     }
 #endif
     imageStore(framebufSurfacePosition,     pix, vec4(SURFACE_POSITION_INCORRECT));
@@ -493,6 +495,7 @@ void main()
     bool wasSplit = false;
     bool wasPortal = false;
     vec3 virtualPos = h.hitPosition;
+    mat3 mirrorMatrix = mat3(1.0);
     vec3 rayDir = cameraRayDir;
     uint currentRayMedia = globalUniform.cameraMediaType;
     bool hitInfoWasOverwritten = false;
@@ -591,17 +594,58 @@ void main()
                     float reflMotionDepth;
                     float reflMotionViewZ;
                     vec3 reflEmis;
+                    const mat3 reflMirror = (mat3(1.0) - 2.0 * outerProduct(normal, normal)) * mirrorMatrix;
                     const ShHitInfo reflHit = getHitInfoWithRayCone_ReflectionRefraction(
                         reflPayload, rayCone,
                         rayOrigin, reflDir, cameraRayDir,
+                        reflMirror,
                         reflVirtualPos,
                         reflRayLen,
                         reflMotion, reflMotionDepth, reflMotionViewZ,
                         reflEmis
                     );
-                    const Surface reflSurf = hitInfoToSurface_Indirect(reflHit, reflDir);
-                    const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
-                    glassReflection += throughput * F * reflDirect * reflHit.albedo;
+                    vec3 reflRadiance = vec3(0.0);
+                    bool usedPrevFrame = false;
+                    if (globalUniform.frameId > 1)
+                    {
+                        const vec4 prevViewPos = globalUniform.viewPrev * vec4(reflHit.hitPosition, 1.0);
+                        const vec4 prevClipPos = globalUniform.projectionPrev * prevViewPos;
+                        if (prevClipPos.w > 1e-4)
+                        {
+                            const vec2 prevUv = (prevClipPos.xy / prevClipPos.w) * 0.5 + 0.5;
+                            if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
+                            {
+                                const ivec2 prevRegPix = clamp(
+                                    ivec2(prevUv * vec2(globalUniform.renderWidth, globalUniform.renderHeight)),
+                                    ivec2(0),
+                                    ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1));
+                                const ivec2 prevCbp = getCheckerboardPix(prevRegPix);
+                                const float prevDepth = texelFetch(framebufDepthWorld_Prev_Sampler, prevCbp, 0).r;
+                                const float expectedDepth = length(prevViewPos.xyz);
+                                const vec3 prevNormal = texelFetchNormal_Prev(prevCbp);
+                                if (prevDepth > 0.0 &&
+                                    prevDepth < MAX_RAY_LENGTH * 0.95 &&
+                                    abs(prevDepth - expectedDepth) / max(expectedDepth, 1.0) < 0.1 &&
+                                    dot(reflHit.normal, prevNormal) > 0.65)
+                                {
+                                    vec3 prevColor = texelFetch(framebufPreFinal_Prev_Sampler, prevRegPix, 0).rgb;
+                                    if (!any(isnan(prevColor)) && !any(isinf(prevColor)) &&
+                                        all(greaterThanEqual(prevColor, vec3(0.0))))
+                                    {
+                                        reflRadiance = prevColor;
+                                        usedPrevFrame = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (!usedPrevFrame)
+                    {
+                        const Surface reflSurf = hitInfoToSurface_Indirect(reflHit, reflDir);
+                        const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
+                        reflRadiance = reflDirect * reflHit.albedo;
+                    }
+                    glassReflection += throughput * F * reflRadiance;
                     screenEmission += throughput * F * reflEmis;
                 }
             }
@@ -611,10 +655,10 @@ void main()
 
             if( ( h.geometryInstanceFlags & GEOM_INST_FLAG_THIN_MEDIA ) != 0 )
             {
-                // simulate media, knowing its width along normal
                 float len = globalUniform.thinMediaWidth / max( 0.001, -dot( normal, rayDir ) );
 
                 rayOrigin += rayDir * len;
+                virtualPos += cameraRayDir * len;
                 throughput *= getMediaTransmittance( newRayMedia, len, h.waterColor, h.waterDensity );
                 fullPathLength += len;
                 
@@ -651,8 +695,9 @@ void main()
             const mat3 outLookAt = lookAt(portal.outDirection.xyz, 
                                           portal.outUp.xyz);
 
-            // to local space; then to world space but at portal output
-            rayDir = outLookAt * (transpose(inLookAt) * rayDir);
+            const mat3 portalRot = outLookAt * transpose(inLookAt);
+            rayDir = portalRot * rayDir;
+            mirrorMatrix = portalRot * mirrorMatrix;
 
             const vec2 localOffset = vec2(dot(inWorldOffset, inLookAt[0]), 
                                           dot(inWorldOffset, inLookAt[1]));
@@ -664,6 +709,7 @@ void main()
         else
         {
             rayDir = reflect( normalize( rayDir ), normal );
+            mirrorMatrix = (mat3(1.0) - 2.0 * outerProduct(normal, normal)) * mirrorMatrix;
 
             if( !isWater )
             {
@@ -708,6 +754,7 @@ void main()
         h = getHitInfoWithRayCone_ReflectionRefraction(
             currentPayload, rayCone, 
             rayOrigin, rayDir, cameraRayDir, 
+            mirrorMatrix,
             virtualPos, 
             rayLen, 
             motionCurToPrev, motionDepthLinearCurToPrev, motionViewZ,
@@ -742,6 +789,22 @@ void main()
     if (!isFirstPerson)
     {
         imageStore(framebufMotion,          pix, vec4(motionCurToPrev, motionDepthLinearCurToPrev, 0.0));
+        imageStore(framebufMotionDlss,      regularPix, vec4(getMotionVectorForUpscaler(motionCurToPrev), clamp(motionViewZ, -65000.0, 65000.0), 0.0));
+    }
+    {
+        vec3 virtualNormal = transpose(mirrorMatrix) * h.normal;
+        if (dot(virtualNormal, virtualNormal) < 1e-4)
+        {
+            virtualNormal = vec3(0.0, 0.0, 1.0);
+        }
+        else
+        {
+            virtualNormal = normalize(virtualNormal);
+        }
+        const float psrMatId = getNrdMaterialId(h.metallic, h.instCustomIndex);
+        imageStore(framebufNrdNormalRoughness, regularPix, packNrdNormalRoughness(virtualNormal, h.roughness, psrMatId));
+        const float virtualViewZ = max(abs((globalUniform.view * vec4(virtualPos, 1.0)).z), 0.01);
+        imageStore(framebufNrdViewZ, regularPix, vec4(virtualViewZ, 0.0, 0.0, 0.0));
     }
     imageStore(framebufSurfacePosition,     pix, vec4(h.hitPosition, uintBitsToFloat(h.instCustomIndex)));
     imageStore(framebufVisibilityBuffer,    pix, packVisibilityBuffer(currentPayload));

@@ -268,6 +268,8 @@ void RTGL1::VulkanDevice::Dev_Draw() const
                 denoiser->SetMethod( static_cast< NrdDenoiserMethod >( currentMethod ) );
             }
 
+            ImGui::Checkbox( "Adaptive FPS Accumulation", &denoiser->GetAdaptiveAccumulation() );
+
             if( currentMethod == 0 )
             {
                 auto& s = denoiser->GetReblurSettings();
@@ -275,22 +277,34 @@ void RTGL1::VulkanDevice::Dev_Draw() const
                 ImGui::SliderFloat( "Min Blur Radius", &s.minBlurRadius, 0.0f, 10.0f, "%.1f" );
                 ImGui::SliderFloat( "Diffuse Prepass Blur Radius", &s.diffusePrepassBlurRadius, 0.0f, 100.0f, "%.1f" );
                 ImGui::SliderFloat( "Specular Prepass Blur Radius", &s.specularPrepassBlurRadius, 0.0f, 100.0f, "%.1f" );
-                ImGui::SliderInt( "Max History Frames", reinterpret_cast< int* >( &s.maxAccumulatedFrameNum ), 0, 63 );
-                ImGui::SliderInt( "Max Fast History Frames", reinterpret_cast< int* >( &s.maxFastAccumulatedFrameNum ), 0, 30 );
+                ImGui::Checkbox( "Spec Prepass MV Only", &s.usePrepassOnlyForSpecularMotionEstimation );
+                ImGui::SliderFloat( "Min Hit Distance Weight", &s.minHitDistanceWeight, 0.001f, 0.2f, "%.3f" );
+                ImGui::BeginDisabled( denoiser->GetAdaptiveAccumulation() );
+                ImGui::SliderInt( "Max History Frames", reinterpret_cast< int* >( &s.maxAccumulatedFrameNum ), 1, 63 );
+                ImGui::SliderInt( "Max Fast History Frames", reinterpret_cast< int* >( &s.maxFastAccumulatedFrameNum ), 1, 30 );
+                ImGui::SliderInt( "Max Stabilized Frames", reinterpret_cast< int* >( &s.maxStabilizedFrameNum ), 0, 63 );
+                ImGui::SliderInt( "History Fix Frames", reinterpret_cast< int* >( &s.historyFixFrameNum ), 0, 6 );
+                ImGui::EndDisabled();
+                ImGui::Checkbox( "Enable Anti-Firefly", &s.enableAntiFirefly );
                 ImGui::SliderFloat( "Antilag Sensitivity", &s.antilagSettings.luminanceSensitivity, 0.1f, 10.0f, "%.2f" );
                 ImGui::SliderFloat( "Antilag Sigma Scale", &s.antilagSettings.luminanceSigmaScale, 0.1f, 10.0f, "%.2f" );
             }
             else
             {
                 auto& s = denoiser->GetRelaxSettings();
-                ImGui::SliderInt( "Diffuse Max History Frames", reinterpret_cast< int* >( &s.diffuseMaxAccumulatedFrameNum ), 0, 63 );
-                ImGui::SliderInt( "Specular Max History Frames", reinterpret_cast< int* >( &s.specularMaxAccumulatedFrameNum ), 0, 63 );
-                ImGui::SliderInt( "Diffuse Max Fast History Frames", reinterpret_cast< int* >( &s.diffuseMaxFastAccumulatedFrameNum ), 0, 30 );
-                ImGui::SliderInt( "Specular Max Fast History Frames", reinterpret_cast< int* >( &s.specularMaxFastAccumulatedFrameNum ), 0, 30 );
-                ImGui::SliderInt( "Atrous Iteration Count", reinterpret_cast< int* >( &s.atrousIterationNum ), 1, 8 );
+                ImGui::BeginDisabled( denoiser->GetAdaptiveAccumulation() );
+                ImGui::SliderInt( "Diffuse Max History Frames", reinterpret_cast< int* >( &s.diffuseMaxAccumulatedFrameNum ), 1, 63 );
+                ImGui::SliderInt( "Specular Max History Frames", reinterpret_cast< int* >( &s.specularMaxAccumulatedFrameNum ), 1, 63 );
+                ImGui::SliderInt( "Diffuse Max Fast History Frames", reinterpret_cast< int* >( &s.diffuseMaxFastAccumulatedFrameNum ), 1, 30 );
+                ImGui::SliderInt( "Specular Max Fast History Frames", reinterpret_cast< int* >( &s.specularMaxFastAccumulatedFrameNum ), 1, 30 );
+                ImGui::SliderInt( "History Fix Frames", reinterpret_cast< int* >( &s.historyFixFrameNum ), 0, 3 );
+                ImGui::EndDisabled();
+                ImGui::SliderInt( "Atrous Iteration Count", reinterpret_cast< int* >( &s.atrousIterationNum ), 2, 8 );
                 ImGui::SliderFloat( "Diffuse Prepass Blur Radius", &s.diffusePrepassBlurRadius, 0.0f, 100.0f, "%.1f" );
                 ImGui::SliderFloat( "Specular Prepass Blur Radius", &s.specularPrepassBlurRadius, 0.0f, 100.0f, "%.1f" );
+                ImGui::SliderFloat( "Min Hit Distance Weight", &s.minHitDistanceWeight, 0.001f, 0.2f, "%.3f" );
                 ImGui::SliderFloat( "Specular Lobe Angle Slack", &s.specularLobeAngleSlack, 0.0f, 1.0f, "%.2f" );
+                ImGui::Checkbox( "Enable Anti-Firefly", &s.enableAntiFirefly );
             }
             ImGui::TreePop();
         }
@@ -319,6 +333,7 @@ void RTGL1::VulkanDevice::Dev_Draw() const
                 { "Refract/Refl raw albedo", DEBUG_SHOW_FLAG_REFRACT_RAW },
                 { "Motion vectors", DEBUG_SHOW_FLAG_MOTION_VECTORS },
                 { "Light grid", DEBUG_SHOW_FLAG_LIGHT_GRID },
+                { "NRD validation overlay", DEBUG_SHOW_FLAG_NRD_VALIDATION },
             };
             for( const auto [ name, f ] : fs )
             {

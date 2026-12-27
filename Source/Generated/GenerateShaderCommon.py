@@ -311,6 +311,9 @@ CONST = {
     "SBT_INDEX_MISS_SHADOW"                 : 1,
     "SBT_INDEX_HITGROUP_FULLY_OPAQUE"       : 0,
     "SBT_INDEX_HITGROUP_ALPHA_TESTED"       : 1,
+    "SBT_INDEX_HITGROUP_SHADOW_OFFSET"      : 2,
+    "SBT_INDEX_HITGROUP_SHADOW_OPAQUE"      : 2,
+    "SBT_INDEX_HITGROUP_SHADOW_ALPHA_TESTED": 3,
     
     "MATERIAL_NO_TEXTURE"                   : 0,
 
@@ -396,6 +399,7 @@ CONST = {
     "DEBUG_SHOW_FLAG_ALBEDO_WHITE"          : BIT( 9 ),
     "DEBUG_SHOW_FLAG_NORMALS"               : BIT( 10 ),
     "DEBUG_SHOW_FLAG_REFRACT_RAW"           : BIT( 11 ),
+    "DEBUG_SHOW_FLAG_NRD_VALIDATION"        : BIT( 12 ),
     
     "MAX_RAY_LENGTH"                        : "10000.0",
 
@@ -612,6 +616,7 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_UINT32,       1,      "_changedLightsPad1",               1),
     (TYPE_UINT32,       4,      "changedLightIndicesCur",           CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
     (TYPE_UINT32,       4,      "changedLightIndicesPrev",          CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
+    (TYPE_FLOAT32,      4,      "nrdHitDistParams",                 1),
 
     #(TYPE_FLOAT32,      1,      "_pad0",                            1),
     #(TYPE_FLOAT32,      1,      "_pad1",                            1),
@@ -818,7 +823,7 @@ FRAMEBUFFERS = {
     "WaterParams"                       : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "Throughput"                        : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "GlassReflection"                   : (TYPE_PACK_11,    COMPONENT_RGB,  0),
-    "PreFinal"                          : (TYPE_PACK_11,    COMPONENT_RGB,  0),
+    "PreFinal"                          : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_STORE_PREV),
     "Final"                             : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_IS_ATTACHMENT),
 
     "UpscaledPing"                      : (TYPE_PACK_11,    COMPONENT_RGB,  FRAMEBUF_FLAGS_IS_ATTACHMENT | FRAMEBUF_FLAGS_UPSCALED_SIZE | FRAMEBUF_FLAGS_USAGE_TRANSFER),  # dst for DLSS and blitting in,
@@ -865,6 +870,8 @@ FRAMEBUFFERS = {
     "NrdOutSpecular"                    : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdDiffConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
     "NrdSpecConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
+    "NrdValidation"                     : (TYPE_UNORM8,     COMPONENT_RGBA, 0),
+    "DirectHitDist"                     : (TYPE_FLOAT16,    COMPONENT_RG,   0),
 }
 
 

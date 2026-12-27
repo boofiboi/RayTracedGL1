@@ -632,6 +632,7 @@ RTGL1::FramebufferImageIndex RTGL1::DLSS::Apply(
         FI::FB_IMAGE_INDEX_FINAL,
         FI::FB_IMAGE_INDEX_MOTION_DLSS,
         FI::FB_IMAGE_INDEX_DEPTH_NDC,
+        FI::FB_IMAGE_INDEX_REACTIVITY,
     };
     framebuffers->BarrierMultiple( cmd, frameIndex, fs, Framebuffers::BarrierType::Storage );
 
@@ -647,31 +648,30 @@ RTGL1::FramebufferImageIndex RTGL1::DLSS::Apply(
     };
 
 
-    // clang-format off
     NVSDK_NGX_Resource_VK unresolvedColorResource = ToNGXResource( framebuffers, frameIndex, FI::FB_IMAGE_INDEX_FINAL, sourceSize );
     NVSDK_NGX_Resource_VK resolvedColorResource   = ToNGXResource( framebuffers, frameIndex, outputImage, targetSize, true );
     NVSDK_NGX_Resource_VK motionVectorsResource   = ToNGXResource( framebuffers, frameIndex, FI::FB_IMAGE_INDEX_MOTION_DLSS, sourceSize );
     NVSDK_NGX_Resource_VK depthResource           = ToNGXResource( framebuffers, frameIndex, FI::FB_IMAGE_INDEX_DEPTH_NDC, sourceSize );
-    NVSDK_NGX_Resource_VK rayLengthResource       = ToNGXResource( framebuffers, frameIndex, FI::FB_IMAGE_INDEX_DEPTH_WORLD, sourceSize );
-    // clang-format on
+    NVSDK_NGX_Resource_VK reactivityResource      = ToNGXResource( framebuffers, frameIndex, FI::FB_IMAGE_INDEX_REACTIVITY, sourceSize );
 
 
     NVSDK_NGX_VK_DLSS_Eval_Params evalParams = {
         .Feature  = { .pInColor = &unresolvedColorResource, .pInOutput = &resolvedColorResource },
         .pInDepth = &depthResource,
-        .pInMotionVectors          = &motionVectorsResource,
-        .InJitterOffsetX           = jitterOffset.data[ 0 ] * ( -1 ),
-        .InJitterOffsetY           = jitterOffset.data[ 1 ] * ( -1 ),
-        .InRenderSubrectDimensions = sourceSize,
-        .InReset                   = resetAccumulation ? 1 : 0,
-        .InMVScaleX                = float( sourceSize.Width ),
-        .InMVScaleY                = float( sourceSize.Height ),
-        .InColorSubrectBase        = sourceOffset,
-        .InDepthSubrectBase        = sourceOffset,
-        .InMVSubrectBase           = sourceOffset,
-        .InTranslucencySubrectBase = sourceOffset,
-        .InFrameTimeDeltaInMsec    = float( timeDelta * 1000.0 ),
-        .pInRayTracingHitDistance  = &rayLengthResource,
+        .pInMotionVectors              = &motionVectorsResource,
+        .InJitterOffsetX               = jitterOffset.data[ 0 ] * ( -1 ),
+        .InJitterOffsetY               = jitterOffset.data[ 1 ] * ( -1 ),
+        .InRenderSubrectDimensions     = sourceSize,
+        .InReset                       = resetAccumulation ? 1 : 0,
+        .InMVScaleX                    = float( sourceSize.Width ),
+        .InMVScaleY                    = float( sourceSize.Height ),
+        .pInBiasCurrentColorMask       = &reactivityResource,
+        .InColorSubrectBase            = sourceOffset,
+        .InDepthSubrectBase            = sourceOffset,
+        .InMVSubrectBase               = sourceOffset,
+        .InTranslucencySubrectBase     = sourceOffset,
+        .InBiasCurrentColorSubrectBase = sourceOffset,
+        .InFrameTimeDeltaInMsec        = float( timeDelta * 1000.0 ),
     };
 
     NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT( cmd, pDlssFeature, pParams, &evalParams );

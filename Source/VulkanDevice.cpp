@@ -327,6 +327,8 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
         gu->gradientMultSpecular = std::clamp( params.specularSensitivityToChange, 0.0f, 1.0f );
 
         denoiser->SetMethod( params.denoiserMode == RG_DENOISER_MODE_RELAX ? NrdDenoiserMethod::Relax : NrdDenoiserMethod::Reblur );
+        denoiser->UpdatePerFrameSettings( wallTimeDelta, sceneImportExport->GetWorldScale() );
+        denoiser->FillUniformHitDistParams( gu->nrdHitDistParams );
     }
 
     {
@@ -631,7 +633,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         bool resetHistory =
             AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo ).resetUpscalerHistory ||
             forceHistoryReset;
-        denoiser->Denoise( cmd, frameIndex, uniform, *lightManager, jitter, resetHistory );
+        denoiser->Denoise( cmd, frameIndex, uniform, *lightManager, jitter, wallTimeDelta, resetHistory );
         if( uniform->GetData()->volumeEnableType != VOLUME_ENABLE_NONE )
         {
             volumetric->ProcessScattering(

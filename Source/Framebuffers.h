@@ -127,6 +127,7 @@ private:
 
     void                         DestroyImages();
 
+    void NotifySubscribersBeforeDestroy();
     void NotifySubscribersAboutResize( const ResolutionState& resolutionState );
 
 private:

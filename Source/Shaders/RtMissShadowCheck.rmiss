@@ -28,4 +28,5 @@ layout(location = PAYLOAD_INDEX_SHADOW) rayPayloadInEXT ShPayloadShadow payloadS
 void main()
 {
     payloadShadow.isShadowed = 0;
+    payloadShadow.hitDistance = MAX_RAY_LENGTH;
 }

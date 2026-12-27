@@ -81,6 +81,9 @@ namespace RTGL1
 #define SBT_INDEX_MISS_SHADOW (1)
 #define SBT_INDEX_HITGROUP_FULLY_OPAQUE (0)
 #define SBT_INDEX_HITGROUP_ALPHA_TESTED (1)
+#define SBT_INDEX_HITGROUP_SHADOW_OFFSET (2)
+#define SBT_INDEX_HITGROUP_SHADOW_OPAQUE (2)
+#define SBT_INDEX_HITGROUP_SHADOW_ALPHA_TESTED (3)
 #define MATERIAL_NO_TEXTURE (0)
 #define MATERIAL_BLENDING_TYPE_OPAQUE (0)
 #define MATERIAL_BLENDING_TYPE_ALPHA (1)
@@ -151,6 +154,7 @@ namespace RTGL1
 #define DEBUG_SHOW_FLAG_ALBEDO_WHITE (1 << 9)
 #define DEBUG_SHOW_FLAG_NORMALS (1 << 10)
 #define DEBUG_SHOW_FLAG_REFRACT_RAW (1 << 11)
+#define DEBUG_SHOW_FLAG_NRD_VALIDATION (1 << 12)
 #define MAX_RAY_LENGTH (10000.0)
 #define MEDIA_TYPE_VACUUM (0)
 #define MEDIA_TYPE_WATER (1)
@@ -293,6 +297,7 @@ struct ShGlobalUniform
     uint32_t _changedLightsPad1;
     uint32_t changedLightIndicesCur[32];
     uint32_t changedLightIndicesPrev[32];
+    float nrdHitDistParams[4];
     int32_t instanceGeomInfoOffset[48];
     int32_t instanceGeomInfoOffsetPrev[48];
     int32_t instanceGeomCount[48];

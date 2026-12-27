@@ -129,6 +129,7 @@ RTGL1::RayTracingPipeline::RayTracingPipeline( VkDevice                         
         ShaderStageInfo{ "RMiss",               std::nullopt },
         ShaderStageInfo{ "RMissShadow",         std::nullopt },
         ShaderStageInfo{ "RClsOpaque",          std::nullopt },
+        ShaderStageInfo{ "RClsShadow",          std::nullopt },
         ShaderStageInfo{ "RAlphaTest",          std::nullopt },
     };
     // clang-format on
@@ -162,10 +163,10 @@ RTGL1::RayTracingPipeline::RayTracingPipeline( VkDevice                         
     AddMissGroup( toIndex( "RMiss" ) );                 assert( missShaderCount - 1 == SBT_INDEX_MISS_DEFAULT );
     AddMissGroup( toIndex( "RMissShadow" ) );           assert( missShaderCount - 1 == SBT_INDEX_MISS_SHADOW );
 
-    // only opaque
     AddHitGroup( toIndex( "RClsOpaque" ) );             assert( hitGroupCount - 1 == SBT_INDEX_HITGROUP_FULLY_OPAQUE );
-    // alpha tested and then opaque
     AddHitGroup( toIndex( "RClsOpaque" ), toIndex( "RAlphaTest" ) ); assert( hitGroupCount - 1 == SBT_INDEX_HITGROUP_ALPHA_TESTED );
+    AddHitGroup( toIndex( "RClsShadow" ) );             assert( hitGroupCount - 1 == SBT_INDEX_HITGROUP_SHADOW_OPAQUE );
+    AddHitGroup( toIndex( "RClsShadow" ), toIndex( "RAlphaTest" ) ); assert( hitGroupCount - 1 == SBT_INDEX_HITGROUP_SHADOW_ALPHA_TESTED );
 
     CreatePipeline( &_shaderManager );
     CreateSBT();

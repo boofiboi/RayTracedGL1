@@ -222,6 +222,7 @@ bool RTGL1::Framebuffers::PrepareForSize( ResolutionState resolutionState )
 
     cmdManager->WaitDeviceIdle();
 
+    NotifySubscribersBeforeDestroy();
     DestroyImages();
     CreateImages( resolutionState );
 
@@ -1003,6 +1004,15 @@ void Framebuffers::UpdateDescriptors()
 
 void Framebuffers::DestroyImages()
 {
+    for( auto& v : imageViews )
+    {
+        if( v != VK_NULL_HANDLE )
+        {
+            vkDestroyImageView( device, v, nullptr );
+            v = VK_NULL_HANDLE;
+        }
+    }
+
     for( auto& i : images )
     {
         if( i != VK_NULL_HANDLE )
@@ -1020,13 +1030,15 @@ void Framebuffers::DestroyImages()
             m = VK_NULL_HANDLE;
         }
     }
+}
 
-    for( auto& v : imageViews )
+void Framebuffers::NotifySubscribersBeforeDestroy()
+{
+    for( auto& ws : subscribers )
     {
-        if( v != VK_NULL_HANDLE )
+        if( auto s = ws.lock() )
         {
-            vkDestroyImageView( device, v, nullptr );
-            v = VK_NULL_HANDLE;
+            s->OnFramebuffersPreDestroy();
         }
     }
 }

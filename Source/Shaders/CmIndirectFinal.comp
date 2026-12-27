@@ -215,27 +215,19 @@ void main()
     vec3 diffuse, specular;
     shade( surf, combined.selected, calcSelectedSampleWeightIndirect( combined ), diffuse, specular );
 
-    const vec3 surfToHitPoint = combined.selected.position - surf.position;
-    float indirHitDist = length( surfToHitPoint );
-    if( indirHitDist <= 0.0 || isnan( indirHitDist ) || isinf( indirHitDist ) )
+    float indirHitDist = 0.0;
+    if( combined.M > 0 && combined.weightSum > 0.0 )
     {
-        indirHitDist = 0.0;
+        const float d = length( combined.selected.position - surf.position );
+        if( d > 0.0 && !isnan( d ) && !isinf( d ) )
+        {
+            indirHitDist = min( d, globalUniform.rayLength );
+        }
     }
 
-    vec4 prevDist = texelFetch( framebufViewDirection_Sampler, pix, 0 );
-    float directDist = prevDist.w;
-    if( directDist <= 0.0 || isnan( directDist ) || isinf( directDist ) )
-    {
-        directDist = 0.0;
-    }
-
-    const vec3 demodIndir = demodulateSpecular( specular, surf.specularColor );
     const vec3 direct = texelFetchUnfilteredSpecular( pix );
-    float hitDist = ( ( getLuminance( direct ) < getLuminance( demodIndir ) || directDist >= 9000.0 ) && indirHitDist > 0.0 ) ? indirHitDist : directDist;
 
-    imageStore( framebufViewDirection, pix, vec4( -surf.toViewerDir, hitDist ) );
-
-    imageStoreUnfilteredSpecular( pix, direct + demodIndir );
-
+    imageStore( framebufViewDirection, pix, vec4( -surf.toViewerDir, indirHitDist ) );
+    imageStoreUnfilteredSpecular( pix, direct + specular );
     imageStoreUnfilteredIndir( pix, diffuse );
 }

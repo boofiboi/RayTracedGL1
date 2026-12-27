@@ -120,7 +120,7 @@ void RTGL1::ImageComposition::ApplyTonemapping( VkCommandBuffer      cmd,
     FI fs[] = {
         FI::FB_IMAGE_INDEX_SCREEN_EMISSION, FI::FB_IMAGE_INDEX_FINAL,
         FI::FB_IMAGE_INDEX_DEPTH_WORLD,     FI::FB_IMAGE_INDEX_ACID_FOG,
-        FI::FB_IMAGE_INDEX_SCATTERING,
+        FI::FB_IMAGE_INDEX_SCATTERING,      FI::FB_IMAGE_INDEX_NRD_VALIDATION,
     };
     framebuffers->BarrierMultiple( cmd, frameIndex, fs );
 
