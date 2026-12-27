@@ -152,6 +152,7 @@ void main()
     vec3       hdr        = texelFetch( framebufFinal_Sampler, pix, 0 ).rgb;
     const vec3 screenEmis = texelFetch( framebufScreenEmission_Sampler, pix, 0 ).rgb;
 
+    if( globalUniform.volumeEnableType != VOLUME_ENABLE_NONE )
     {
         vec4 volumetric = texelFetch( framebufScattering_Sampler, pix, 0 );
         hdr             = hdr * volumetric.a + volumetric.rgb;

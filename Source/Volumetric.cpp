@@ -75,92 +75,96 @@ void RTGL1::Volumetric::ProcessScattering( VkCommandBuffer      cmd,
                                            const Framebuffers&  framebuffers,
                                            float                maxHistoryLength )
 {
+    if( uniform.GetData()->volumeEnableType == VOLUME_ENABLE_NONE )
+    {
+        return;
+    }
+
     CmdLabel label( cmd, "Volumetric Process" );
 
-    // sync
+    if( uniform.GetData()->volumeEnableType == VOLUME_ENABLE_VOLUMETRIC )
     {
-        VkImageMemoryBarrier2 b = {
-            .sType        = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .pNext        = nullptr,
-            .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                            VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
-            .srcAccessMask       = VK_ACCESS_2_SHADER_WRITE_BIT,
-            .dstStageMask        = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
-            .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_SHADER_WRITE_BIT,
-            .oldLayout           = VK_IMAGE_LAYOUT_GENERAL,
-            .newLayout           = VK_IMAGE_LAYOUT_GENERAL,
-            .srcQueueFamilyIndex = 0,
-            .dstQueueFamilyIndex = 0,
-            .image               = scattering[ frameIndex ].image,
-            .subresourceRange    = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                                     .baseMipLevel   = 0,
-                                     .levelCount     = 1,
-                                     .baseArrayLayer = 0,
-                                     .layerCount     = 1 },
-        };
-        VkDependencyInfoKHR info = {
-            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
-            .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers    = &b,
-        };
-        svkCmdPipelineBarrier2KHR( cmd, &info );
+        {
+            VkImageMemoryBarrier2 b = {
+                .sType        = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                .pNext        = nullptr,
+                .srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR,
+                .srcAccessMask       = VK_ACCESS_2_SHADER_WRITE_BIT,
+                .dstStageMask        = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR | VK_ACCESS_2_SHADER_WRITE_BIT,
+                .oldLayout           = VK_IMAGE_LAYOUT_GENERAL,
+                .newLayout           = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = 0,
+                .dstQueueFamilyIndex = 0,
+                .image               = scattering[ frameIndex ].image,
+                .subresourceRange    = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                                         .baseMipLevel   = 0,
+                                         .levelCount     = 1,
+                                         .baseArrayLayer = 0,
+                                         .layerCount     = 1 },
+            };
+            VkDependencyInfoKHR info = {
+                .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+                .imageMemoryBarrierCount = 1,
+                .pImageMemoryBarriers    = &b,
+            };
+            svkCmdPipelineBarrier2KHR( cmd, &info );
+        }
+
+        {
+            vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, processPipeline );
+
+            VkDescriptorSet sets[] = {
+                this->GetDescSet( frameIndex ),
+                uniform.GetDescSet( frameIndex ),
+                rnd.GetDescSet(),
+            };
+            vkCmdBindDescriptorSets( cmd,
+                                     VK_PIPELINE_BIND_POINT_COMPUTE,
+                                     processPipelineLayout,
+                                     0,
+                                     std::size( sets ),
+                                     sets,
+                                     0,
+                                     nullptr );
+
+            vkCmdDispatch(
+                cmd,
+                Utils::GetWorkGroupCountT( VOLUMETRIC_SIZE_X, COMPUTE_VOLUMETRIC_GROUP_SIZE_X ),
+                Utils::GetWorkGroupCountT( VOLUMETRIC_SIZE_Y, COMPUTE_VOLUMETRIC_GROUP_SIZE_Y ),
+                1 );
+        }
+
+        {
+            VkImageMemoryBarrier2 b = {
+                .sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                .pNext         = nullptr,
+                .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
+                .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+                .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR |
+                                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR,
+                .oldLayout           = VK_IMAGE_LAYOUT_GENERAL,
+                .newLayout           = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = 0,
+                .dstQueueFamilyIndex = 0,
+                .image               = scattering[ frameIndex ].image,
+                .subresourceRange    = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
+                                         .baseMipLevel   = 0,
+                                         .levelCount     = 1,
+                                         .baseArrayLayer = 0,
+                                         .layerCount     = 1 },
+            };
+            VkDependencyInfoKHR info = {
+                .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
+                .imageMemoryBarrierCount = 1,
+                .pImageMemoryBarriers    = &b,
+            };
+            svkCmdPipelineBarrier2KHR( cmd, &info );
+        }
     }
 
-    // sum
-    {
-        vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, processPipeline );
-
-        VkDescriptorSet sets[] = {
-            this->GetDescSet( frameIndex ),
-            uniform.GetDescSet( frameIndex ),
-            rnd.GetDescSet(),
-        };
-        vkCmdBindDescriptorSets( cmd,
-                                 VK_PIPELINE_BIND_POINT_COMPUTE,
-                                 processPipelineLayout,
-                                 0,
-                                 std::size( sets ),
-                                 sets,
-                                 0,
-                                 nullptr );
-
-        vkCmdDispatch(
-            cmd,
-            Utils::GetWorkGroupCountT( VOLUMETRIC_SIZE_X, COMPUTE_VOLUMETRIC_GROUP_SIZE_X ),
-            Utils::GetWorkGroupCountT( VOLUMETRIC_SIZE_Y, COMPUTE_VOLUMETRIC_GROUP_SIZE_Y ),
-            1 );
-    }
-
-    // sync to read scattering 3D image for screen space accum / rasterized world geometry
-    {
-        VkImageMemoryBarrier2 b = {
-            .sType         = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .pNext         = nullptr,
-            .srcStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR,
-            .srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
-            .dstStageMask  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT_KHR |
-                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-            .dstAccessMask       = VK_ACCESS_2_SHADER_READ_BIT_KHR,
-            .oldLayout           = VK_IMAGE_LAYOUT_GENERAL,
-            .newLayout           = VK_IMAGE_LAYOUT_GENERAL,
-            .srcQueueFamilyIndex = 0,
-            .dstQueueFamilyIndex = 0,
-            .image               = scattering[ frameIndex ].image,
-            .subresourceRange    = { .aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT,
-                                     .baseMipLevel   = 0,
-                                     .levelCount     = 1,
-                                     .baseArrayLayer = 0,
-                                     .layerCount     = 1 },
-        };
-        VkDependencyInfoKHR info = {
-            .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO_KHR,
-            .imageMemoryBarrierCount = 1,
-            .pImageMemoryBarriers    = &b,
-        };
-        svkCmdPipelineBarrier2KHR( cmd, &info );
-    }
-
-    // accumulate to screen space
     {
         vkCmdBindPipeline( cmd, VK_PIPELINE_BIND_POINT_COMPUTE, accumPipeline );
 

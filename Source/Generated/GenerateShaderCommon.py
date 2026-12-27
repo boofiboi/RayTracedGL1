@@ -112,6 +112,7 @@ TYPE_UINT16     = 5
 TYPE_FLOAT16    = 6
 TYPE_PACK_11    = 128   # R11G11B10
 TYPE_PACK_E5    = 129   # shared exponent, E5B9G9R9
+TYPE_PACK_10_2  = 130
 
 COMPONENT_R     = 0
 COMPONENT_RG    = 1
@@ -149,6 +150,7 @@ VULKAN_IMAGE_FORMATS = {
     # but not enough devices support storage images with such format.
     # So pack/unpack is done manually.
     (TYPE_PACK_E5,  COMPONENT_RGB):    "VK_FORMAT_R32_UINT",
+    (TYPE_PACK_10_2, COMPONENT_RGBA):  "VK_FORMAT_A2B10G10R10_UNORM_PACK32",
 }
 
 GLSL_IMAGE_FORMATS = {
@@ -178,6 +180,7 @@ GLSL_IMAGE_FORMATS = {
 
     (TYPE_PACK_11,  COMPONENT_RGB):    "r11f_g11f_b10f",
     (TYPE_PACK_E5,  COMPONENT_RGB):    "r32ui",
+    (TYPE_PACK_10_2, COMPONENT_RGBA):  "rgb10_a2",
 }
 
 GLSL_IMAGE_2D_TYPE = { 
@@ -190,6 +193,7 @@ GLSL_IMAGE_2D_TYPE = {
     TYPE_FLOAT16    : "image2D",
     TYPE_PACK_11    : "image2D",
     TYPE_PACK_E5    : "uimage2D",
+    TYPE_PACK_10_2  : "image2D",
 }
 
 GLSL_SAMPLER_2D_TYPE = { 
@@ -202,6 +206,7 @@ GLSL_SAMPLER_2D_TYPE = {
     TYPE_FLOAT16    : "sampler2D",
     TYPE_PACK_11    : "sampler2D",
     TYPE_PACK_E5    : "usampler2D",
+    TYPE_PACK_10_2  : "sampler2D",
 }
 
 
@@ -300,9 +305,8 @@ CONST = {
     "SBT_INDEX_RAYGEN_REFL_REFR"            : 1,
     "SBT_INDEX_RAYGEN_DIRECT"               : 2,
     "SBT_INDEX_RAYGEN_INDIRECT_INIT"        : 3,
-    "SBT_INDEX_RAYGEN_INDIRECT_FINAL"       : 4,
-    "SBT_INDEX_RAYGEN_INITIAL_RESERVOIRS"   : 5,
-    "SBT_INDEX_RAYGEN_VOLUMETRIC"           : 6,
+    "SBT_INDEX_RAYGEN_INITIAL_RESERVOIRS"   : 4,
+    "SBT_INDEX_RAYGEN_VOLUMETRIC"           : 5,
     "SBT_INDEX_MISS_DEFAULT"                : 0,
     "SBT_INDEX_MISS_SHADOW"                 : 1,
     "SBT_INDEX_HITGROUP_FULLY_OPAQUE"       : 0,
@@ -855,7 +859,7 @@ FRAMEBUFFERS = {
 
     "NrdDiffuseHitDist"                 : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdSpecularHitDist"                : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
-    "NrdNormalRoughness"                : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdNormalRoughness"                : (TYPE_PACK_10_2,  COMPONENT_RGBA, 0),
     "NrdViewZ"                          : (TYPE_FLOAT32,    COMPONENT_R,    0),
     "NrdOutDiffuse"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdOutSpecular"                    : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),

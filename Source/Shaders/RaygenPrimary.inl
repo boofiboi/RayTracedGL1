@@ -422,31 +422,42 @@ void main()
 
     const ivec2 regularPix = ivec2(gl_LaunchIDEXT.xy);
     const ivec2 pix = getCheckerboardPix(regularPix);
-    const vec2 inUV = getPixelUVWithJitter(regularPix);
-
-    const vec3 cameraRayDir = getRayDir(inUV);
-    const uint randomSeed = getRandomSeed(pix, globalUniform.frameId);
-    
     if (isSkyPix(pix))
     {
         return;
     }
 
+    const uvec4 primaryToReflRefrBuf = texelFetch(framebufPrimaryToReflRefr_Sampler, pix, 0);
+    const uint  primaryFlags         = primaryToReflRefrBuf.r;
+    const uint  primaryPortalIndex   = primaryToReflRefrBuf.b;
+    const uint  reflRefrMask         = GEOM_INST_FLAG_REFLECT | GEOM_INST_FLAG_REFRACT |
+                                       GEOM_INST_FLAG_GLASS_IF_SMOOTH | GEOM_INST_FLAG_MIRROR_IF_SMOOTH;
+    if ((primaryFlags & reflRefrMask) == 0 &&
+        !(isPortalFromFlags(primaryFlags) && primaryPortalIndex != PORTAL_INDEX_NONE))
+    {
+        return;
+    }
 
+    const vec2 primaryMR = texelFetch(framebufMetallicRoughness_Sampler, pix, 0).rg;
+    if (!isReflectFromFlags(primaryFlags, primaryMR.g) &&
+        !isRefractFromFlags(primaryFlags, primaryMR.g) &&
+        !(isPortalFromFlags(primaryFlags) && primaryPortalIndex != PORTAL_INDEX_NONE))
+    {
+        return;
+    }
 
-    // restore state from primary shader
-    const uvec4 primaryToReflRefrBuf        = texelFetch(framebufPrimaryToReflRefr_Sampler, pix, 0);
+    const vec2 inUV = getPixelUVWithJitter(regularPix);
+    const vec3 cameraRayDir = getRayDir(inUV);
+    const uint randomSeed = getRandomSeed(pix, globalUniform.frameId);
+
     ShHitInfo h;
     h.albedo                                = texelFetch(framebufAlbedo_Sampler, getRegularPixFromCheckerboardPix(pix), 0).rgb;
     h.hitPosition                           = texelFetch(framebufSurfacePosition_Sampler, pix, 0).xyz;
-    h.geometryInstanceFlags                 = primaryToReflRefrBuf.r;
-    h.portalIndex                           = primaryToReflRefrBuf.b;
+    h.geometryInstanceFlags                 = primaryFlags;
+    h.portalIndex                           = primaryPortalIndex;
     h.normal                                = texelFetchNormal(pix);
-    {
-        vec2 mr                             = texelFetch( framebufMetallicRoughness_Sampler, pix, 0 ).rg;
-        h.metallic                          = mr.r;
-        h.roughness                         = mr.g;
-    }
+    h.metallic                              = primaryMR.r;
+    h.roughness                             = primaryMR.g;
     {
         // per-material water params of the primary hit, straight from the geometry instance
         int instId, instCustomIndex, geomIndex, primIndex;

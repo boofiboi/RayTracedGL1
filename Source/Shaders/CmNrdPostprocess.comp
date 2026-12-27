@@ -36,6 +36,21 @@ void main()
     vec3 albedo = texelFetch(framebufAlbedo_Sampler, pix, 0).rgb;
     vec3 throughput = texelFetch(framebufThroughput_Sampler, cbp, 0).rgb;
 
+    if(isSky)
+    {
+        vec3 illuminated = albedo * throughput + texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
+
+        imageStore(framebufHistogramInput, pix, vec4(max(0.0, getLuminance(illuminated))));
+
+        if(classicShading(pix))
+        {
+            illuminated = albedo * throughput;
+        }
+
+        imageStore(framebufPreFinal, pix, vec4(max(vec3(0.0), illuminated), 0.0));
+        return;
+    }
+
     vec3 diffuse;
     vec3 spec;
 
@@ -50,38 +65,28 @@ void main()
         spec = texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb;
     }
 
-    vec3 illuminated;
+    float metallic = texelFetch(framebufMetallicRoughness_Sampler, cbp, 0).r;
+    vec3 ro_s = getSpecularColor(albedo, metallic);
+    vec3 ro_d = albedo * (1.0 - metallic);
 
-    if(!isSky)
+    vec3 illuminated = diffuse * ro_d + spec * ro_s;
+
+    if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_DIRECT_DIFFUSE) != 0)
     {
-        float metallic = texelFetch(framebufMetallicRoughness_Sampler, cbp, 0).r;
-        vec3 ro_s = getSpecularColor(albedo, metallic);
-        vec3 ro_d = albedo * (1.0 - metallic);
-
-        illuminated = diffuse * ro_d + spec * ro_s;
-
-        if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_DIRECT_DIFFUSE) != 0)
-        {
-            illuminated = diffuse * albedo;
-        }
-        else if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_SPECULAR) != 0)
-        {
-            illuminated = spec * ro_s;
-        }
-        else if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_INDIRECT_DIFFUSE) != 0)
-        {
-            illuminated = diffuse;
-        }
-
-        illuminated *= throughput;
-        illuminated *= getMaterialAmbient(albedo);
-        illuminated += texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
-
+        illuminated = diffuse * albedo;
     }
-    else
+    else if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_SPECULAR) != 0)
     {
-        illuminated = albedo * throughput + texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
+        illuminated = spec * ro_s;
     }
+    else if((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_INDIRECT_DIFFUSE) != 0)
+    {
+        illuminated = diffuse;
+    }
+
+    illuminated *= throughput;
+    illuminated *= getMaterialAmbient(albedo);
+    illuminated += texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
 
     imageStore(framebufHistogramInput, pix, vec4(max(0.0, getLuminance(illuminated))));
 

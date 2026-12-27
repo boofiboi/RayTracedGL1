@@ -623,19 +623,24 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
         pathTracer->CalculateInitialReservoirs( params );
         pathTracer->TraceDirectllumination( params );
         pathTracer->TraceIndirectllumination( params );
-        pathTracer->TraceVolumetric( params );
+        if( uniform->GetData()->volumeEnableType == VOLUME_ENABLE_VOLUMETRIC )
+        {
+            pathTracer->TraceVolumetric( params );
+        }
 
         bool resetHistory =
             AccessParams< RgDrawFrameRenderResolutionParams >( drawInfo ).resetUpscalerHistory ||
             forceHistoryReset;
         denoiser->Denoise( cmd, frameIndex, uniform, *lightManager, jitter, resetHistory );
-        volumetric->ProcessScattering(
-            cmd, frameIndex, *uniform, *blueNoise, *framebuffers, volumetricMaxHistoryLen );
+        if( uniform->GetData()->volumeEnableType != VOLUME_ENABLE_NONE )
+        {
+            volumetric->ProcessScattering(
+                cmd, frameIndex, *uniform, *blueNoise, *framebuffers, volumetricMaxHistoryLen );
+        }
         tonemapping->CalculateExposure( cmd, frameIndex, uniform );
     }
 
     imageComposition->PrepareForRaster( cmd, frameIndex, uniform.get() );
-    volumetric->BarrierToReadIllumination( cmd );
 
     if( !drawInfo.disableRasterization )
     {

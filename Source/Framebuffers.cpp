@@ -340,6 +340,11 @@ RTGL1::FramebufferImageIndex RTGL1::Framebuffers::BlitForEffects(
     assert( src == FB_IMAGE_INDEX_FINAL || src == FB_IMAGE_INDEX_UPSCALED_PING ||
             src == FB_IMAGE_INDEX_UPSCALED_PONG );
 
+    if( pPixelizedRenderSize == nullptr && src != FB_IMAGE_INDEX_FINAL )
+    {
+        return src;
+    }
+
     const FramebufferImageIndex dst =
         src == FB_IMAGE_INDEX_FINAL
             ? FrameIndexToFBIndex( FB_IMAGE_INDEX_UPSCALED_PING, frameIndex )

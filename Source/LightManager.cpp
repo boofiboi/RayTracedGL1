@@ -666,7 +666,6 @@ void RTGL1::LightManager::FillChangedLights( ShGlobalUniform* gu, uint32_t frame
             else if( !AreLightsClose( curLights[ c ], prevLights[ p ] ) )
             {
                 pushCur( c );
-                pushPrev( p );
             }
         }
 
@@ -728,9 +727,12 @@ void RTGL1::LightManager::FillMatchPrev( uint32_t        curFrameIndex,
     const rgl::unordered_map< UniqueLightID, LightArrayIndex >& uniqueToPrevIndex =
         uniqueIDToArrayIndex[ prevFrame ];
 
+    auto* cur2prev = curToPrevIndex->GetMappedAs< uint32_t* >( curFrameIndex );
+
     auto found = uniqueToPrevIndex.find( uniqueID );
     if( found == uniqueToPrevIndex.end() )
     {
+        cur2prev[ lightIndexInCurFrame.GetArrayIndex() ] = UINT32_MAX;
         return;
     }
 
@@ -739,7 +741,6 @@ void RTGL1::LightManager::FillMatchPrev( uint32_t        curFrameIndex,
     auto* prev2cur = prevToCurIndex->GetMappedAs< uint32_t* >( curFrameIndex );
     prev2cur[ lightIndexInPrevFrame.GetArrayIndex() ] = lightIndexInCurFrame.GetArrayIndex();
 
-    auto* cur2prev = curToPrevIndex->GetMappedAs< uint32_t* >( curFrameIndex );
     cur2prev[ lightIndexInCurFrame.GetArrayIndex() ] = lightIndexInPrevFrame.GetArrayIndex();
 }
 

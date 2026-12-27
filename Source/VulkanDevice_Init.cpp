@@ -424,7 +424,12 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
     pathTracer = std::make_shared< PathTracer >( 
         device,
-        rtPipeline );
+        rtPipeline,
+        *shaderManager,
+        *framebuffers,
+        *uniform,
+        *lightManager,
+        *restirBuffers );
 
     imageComposition = std::make_shared< ImageComposition >(
         device, 
@@ -541,6 +546,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
     shaderManager->Subscribe( volumetric );
     shaderManager->Subscribe( decalManager );
     shaderManager->Subscribe( rtPipeline );
+    shaderManager->Subscribe( pathTracer );
     shaderManager->Subscribe( lightGrid );
     shaderManager->Subscribe( tonemapping );
     shaderManager->Subscribe( scene->GetVertexPreprocessing() );
@@ -888,7 +894,11 @@ void RTGL1::VulkanDevice::CreateInstance( const RgInstanceCreateInfo& info )
 void RTGL1::VulkanDevice::CreateDevice()
 {
     VkPhysicalDeviceFeatures features = {
+#ifdef NDEBUG
+        .robustBufferAccess                      = 0,
+#else
         .robustBufferAccess                      = 1,
+#endif
         .fullDrawIndexUint32                     = 1,
         .imageCubeArray                          = 1,
         .independentBlend                        = 1,

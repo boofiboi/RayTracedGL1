@@ -63,17 +63,17 @@ void main()
 {
     uint index = gl_GlobalInvocationID.x;
 
-    if (index >= push.inputCount)
-    {
-        return;
-    }
-
-
     if (index == 0)
     {
         lensFlareDrawCmdsCount = 0;
     }
-    groupMemoryBarrier();
+    memoryBarrierBuffer();
+    barrier();
+
+    if (index >= push.inputCount)
+    {
+        return;
+    }
 
 
     const ShIndirectDrawCommand l = lensFlareCullingInput[index];

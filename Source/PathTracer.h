@@ -32,7 +32,7 @@
 namespace RTGL1
 {
 
-class PathTracer
+class PathTracer final : public IShaderDependency
 {
 public:
     struct TraceParams
@@ -40,22 +40,32 @@ public:
     private:
         friend class PathTracer;
 
-        VkCommandBuffer                  cmd        = VK_NULL_HANDLE;
-        uint32_t                         frameIndex = 0;
-        uint32_t                         width      = 0;
-        uint32_t                         height     = 0;
+        VkCommandBuffer                  cmd                 = VK_NULL_HANDLE;
+        uint32_t                         frameIndex          = 0;
+        uint32_t                         width               = 0;
+        uint32_t                         height              = 0;
         std::shared_ptr< Framebuffers >  framebuffers;
         std::shared_ptr< RestirBuffers > restirBuffers;
+        VkDescriptorSet                  uniformDescSet      = VK_NULL_HANDLE;
+        VkDescriptorSet                  lightManagerDescSet = VK_NULL_HANDLE;
     };
 
 public:
-    explicit PathTracer( VkDevice device, std::shared_ptr< RayTracingPipeline > rtPipeline );
-    ~PathTracer() = default;
+    PathTracer( VkDevice                              device,
+                std::shared_ptr< RayTracingPipeline > rtPipeline,
+                const ShaderManager&                  shaderManager,
+                const Framebuffers&                   framebuffers,
+                const GlobalUniform&                  uniform,
+                const LightManager&                   lightManager,
+                const RestirBuffers&                  restirBuffers );
+    ~PathTracer() override;
 
     PathTracer( const PathTracer& other )     = delete;
     PathTracer( PathTracer&& other ) noexcept = delete;
     PathTracer& operator=( const PathTracer& other ) = delete;
     PathTracer& operator=( PathTracer&& other ) noexcept = delete;
+
+    void OnShaderReload( const ShaderManager* shaderManager ) override;
 
     TraceParams Bind( VkCommandBuffer                  cmd,
                       uint32_t                         frameIndex,
@@ -81,6 +91,8 @@ public:
     void        TraceVolumetric( const TraceParams& params );
 
 private:
+    void CreateIndirectFinalPipeline( const ShaderManager* shaderManager );
+    void DestroyIndirectFinalPipeline();
     void TraceRays( VkCommandBuffer cmd,
                     uint32_t        sbtRayGenIndex,
                     uint32_t        width,
@@ -88,7 +100,10 @@ private:
                     uint32_t        depth = 1 );
 
 private:
+    VkDevice                              device;
     std::shared_ptr< RayTracingPipeline > rtPipeline;
+    VkPipelineLayout                      indirectFinalPipelineLayout;
+    VkPipeline                            indirectFinalPipeline;
 };
 
 }

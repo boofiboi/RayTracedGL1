@@ -44,6 +44,7 @@ void main()
     histogramWorkGroup[localBinIndex] = countInLocalBin * localBinIndex;
 
     groupMemoryBarrier();
+    barrier();
 
     // for the next frame
     tonemapping.histogram[localBinIndex] = 0;
@@ -57,6 +58,7 @@ void main()
         }
 
         groupMemoryBarrier();
+    barrier();
     }
 
     // only one invocation should write the result

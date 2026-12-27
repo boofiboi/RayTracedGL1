@@ -102,41 +102,31 @@ DirectionAndLength calcDirectionAndLengthSafe(const vec3 start, const vec3 end)
 
 
 
-#define ENCODE_NORMAL_N_PHI 1 << 16
-#define ENCODE_NORMAL_N_THETA 1 << 16
-
 uint encodeNormal(vec3 n)
 {
-    const uint N_phi = ENCODE_NORMAL_N_PHI;
-    const uint N_theta = ENCODE_NORMAL_N_THETA;
+    float l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    if (l1 < 1e-6)
+    {
+        return 0u;
+    }
 
-    float phi = acos(n.z);
-    // atan -> [-pi, pi], need [0, 2pi]
-	float theta = atan(n.y, n.x);
-    theta = theta < 0 ? theta + 2 * M_PI : theta;
+    vec2 p = n.xy / l1;
+    if (n.z < 0.0)
+    {
+        p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+    }
 
-    uint j = uint(round(phi * (N_phi - 1) / M_PI));
-    uint k = uint(round(theta * N_theta / (2 * M_PI))) % N_theta;
-
-    return (j << 16) | k;
+    return packSnorm2x16(clamp(p, vec2(-1.0), vec2(1.0)));
 }
 
 vec3 decodeNormal(uint _packed)
 {
-    const uint N_phi = ENCODE_NORMAL_N_PHI;
-    const uint N_theta = ENCODE_NORMAL_N_THETA;
-
-    uint j = _packed >> 16;
-    uint k = _packed & 0xFFFF;
-
-    float phi = j * M_PI / (N_phi - 1);
-    float theta = k * 2 * M_PI / N_theta;
-
-    return vec3(
-        sin(phi) * cos(theta),
-        sin(phi) * sin(theta),
-        cos(phi)
-    );
+    vec2 f = unpackSnorm2x16(_packed);
+    vec3 n = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+    float t = max(-n.z, 0.0);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
 }
 
 vec3 safeNormalize(const vec3 v)

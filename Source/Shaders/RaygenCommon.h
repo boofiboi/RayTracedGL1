@@ -630,11 +630,7 @@ vec2 getLightPointRnd(uint seed)
 #if LIGHT_SAMPLE_METHOD != LIGHT_SAMPLE_METHOD_NONE
 bool isDirectIlluminationValid(int bounceIndex)
 {
-    bool v = true;
-    v = v && (bounceIndex < globalUniform.maxBounceShadowsLights || globalUniform.maxBounceShadowsLights == 0);
-    v = v && (globalUniform.lightCount + globalUniform.directionalLightExists > 0);
-    
-    return v;
+    return (globalUniform.lightCount + globalUniform.directionalLightExists > 0);
 }
 
 void traceDirectIllumination( const Surface   surf,

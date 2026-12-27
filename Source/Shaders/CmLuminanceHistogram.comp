@@ -64,6 +64,7 @@ void main()
     histogramWorkGroup[wgBinIndex] = 0;
 
     groupMemoryBarrier();
+    barrier();
 
 
     const ivec2 pix = ivec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y);
@@ -77,10 +78,15 @@ void main()
     }
 
     groupMemoryBarrier();
+    barrier();
 
 
     // add the results of each bin in the current work group to global histogram;
     // assuming that the amount of bins == amount of invocations in work group
     const uint globalBinIndex = gl_LocalInvocationIndex;
-    atomicAdd(tonemapping.histogram[globalBinIndex], histogramWorkGroup[wgBinIndex]);
+    const uint binVal = histogramWorkGroup[wgBinIndex];
+    if (binVal != 0u)
+    {
+        atomicAdd(tonemapping.histogram[globalBinIndex], binVal);
+    }
 }

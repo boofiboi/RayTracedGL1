@@ -31,6 +31,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     , renderHeight( 0 )
     , prevJitter{}
     , currentMethod( NrdDenoiserMethod::Reblur )
+    , initializedMethod( NrdDenoiserMethod::Reblur )
 #ifdef RG_USE_NVIDIA_NRD
     , reblurSettings{}
     , relaxSettings{}
@@ -140,10 +141,12 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
     integrationDesc.resourceWidth = static_cast< uint16_t >( width );
     integrationDesc.resourceHeight = static_cast< uint16_t >( height );
     integrationDesc.queuedFrameNum = MAX_FRAMES_IN_FLIGHT;
+    integrationDesc.enableWholeLifetimeDescriptorCaching = true;
 
     const nrd::DenoiserDesc denoiserDescs[] = {
-        { 0, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR },
-        { 1, nrd::Denoiser::RELAX_DIFFUSE_SPECULAR },
+        { 0,
+          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR
+                                                     : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR },
     };
 
     nrd::InstanceCreationDesc instanceDesc = {};
@@ -202,6 +205,7 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
     if( res == nrd::Result::SUCCESS )
     {
         nrdInitialized = true;
+        initializedMethod = currentMethod;
     }
     else
     {
@@ -223,7 +227,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
     uint32_t currentHeight = static_cast< uint32_t >( uniform->GetData()->renderHeight );
 
 #ifdef RG_USE_NVIDIA_NRD
-    if( currentWidth != renderWidth || currentHeight != renderHeight || !nrdInitialized )
+    if( currentWidth != renderWidth || currentHeight != renderHeight || !nrdInitialized ||
+        currentMethod != initializedMethod )
     {
         RecreateNrd( currentWidth, currentHeight );
     }
@@ -338,9 +343,14 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         commonSettings.motionVectorScale[ 2 ] = 1.0f;
         commonSettings.isMotionVectorInWorldSpace = false;
 
+        const bool hasChangedLights =
+            uniform->GetData()->frameId != 0 &&
+            ( uniform->GetData()->changedLightCountCur > 0 ||
+              uniform->GetData()->changedLightCountPrev > 0 );
+
         commonSettings.timeDeltaBetweenFrames = std::max( uniform->GetData()->timeDelta * 1000.0f, 0.0f );
         commonSettings.frameIndex = uniform->GetData()->frameId;
-        commonSettings.isHistoryConfidenceAvailable = true;
+        commonSettings.isHistoryConfidenceAvailable = hasChangedLights;
         commonSettings.accumulationMode =
             resetAccumulation ? nrd::AccumulationMode::RESTART : nrd::AccumulationMode::CONTINUE;
 
@@ -352,7 +362,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         }
         else
         {
-            nrdIntegration.SetDenoiserSettings( 1, &relaxSettings );
+            nrdIntegration.SetDenoiserSettings( 0, &relaxSettings );
         }
 
         nrd::ResourceSnapshot snapshot = {};
@@ -373,8 +383,11 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         setupResource( nrd::ResourceType::IN_NORMAL_ROUGHNESS, FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS );
         setupResource( nrd::ResourceType::IN_VIEWZ, FI::FB_IMAGE_INDEX_NRD_VIEW_Z );
         setupResource( nrd::ResourceType::IN_MV, FI::FB_IMAGE_INDEX_MOTION_DLSS );
-        setupResource( nrd::ResourceType::IN_DIFF_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE );
-        setupResource( nrd::ResourceType::IN_SPEC_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE );
+        if( hasChangedLights )
+        {
+            setupResource( nrd::ResourceType::IN_DIFF_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE );
+            setupResource( nrd::ResourceType::IN_SPEC_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE );
+        }
         setupResource( nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE );
         setupResource( nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR );
 
@@ -385,7 +398,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             .queueType = nri::QueueType::GRAPHICS,
         };
 
-        nrd::Identifier denoiserId = ( currentMethod == NrdDenoiserMethod::Reblur ) ? 0 : 1;
+        nrd::Identifier denoiserId = 0;
         nrdIntegration.DenoiseVK( &denoiserId, 1, cbDesc, snapshot );
     }
 

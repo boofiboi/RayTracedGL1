@@ -39,19 +39,6 @@ layout (constant_id = 1) const uint lightmapLayerIndex = 3;
 #include "RaygenCommon.h"
 #include "ReservoirIndirect.h"
 
-float getDiffuseWeight( float roughness )
-{
-    return smoothstep( MIN_GGX_ROUGHNESS,
-                       FAKE_ROUGH_SPECULAR_THRESHOLD + FAKE_ROUGH_SPECULAR_LENGTH,
-                       roughness );
-}
-
-
-
-
-
-// v -- direction to viewer
-// n -- surface normal
 vec3 getSpecularBounce(const uint seed, uint bounceIndex,
                        const vec3 n, const float roughness, const vec3 surfSpecularColor,
                        const vec3 v, 
@@ -145,21 +132,12 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
 
     if (globalUniform.indirSecondBounce != 0)
     {
-        float oneOverPdf_Second0;
-        const vec3 bounceDir_Second0 = getDiffuseBounce(seed, 2, hitSurf.normal, oneOverPdf_Second0);
-        vec3 secondBounce0 = processSecondDiffuseBounce(seed, 
-                                                        hitSurf,
-                                                        bounceDir_Second0,
-                                                        oneOverPdf_Second0);
-
-        float oneOverPdf_Second1;
-        const vec3 bounceDir_Second1 = getDiffuseBounce(seed, 3, hitSurf.normal, oneOverPdf_Second1);
-        vec3 secondBounce1 = processSecondDiffuseBounce(seed, 
-                                                        hitSurf,
-                                                        bounceDir_Second1,
-                                                        oneOverPdf_Second1);
-
-        diffuse += (secondBounce0 + secondBounce1) * 0.5;
+        float oneOverPdf_Second;
+        const vec3 bounceDir_Second = getDiffuseBounce(seed, 2, hitSurf.normal, oneOverPdf_Second);
+        diffuse += processSecondDiffuseBounce(seed,
+                                              hitSurf,
+                                              bounceDir_Second,
+                                              oneOverPdf_Second);
     }
 
     SampleIndirect s;
@@ -169,59 +147,6 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
 
     return s;
 }
-
-void shade(const Surface surf, const SampleIndirect indir, float oneOverPdf,
-           out vec3 diffuse, out vec3 specular)
-{
-    vec3 l = safeNormalize(indir.position - surf.position);
-    float nl = dot(surf.normal, l);
-
-    if (nl <= 0)
-    {
-        diffuse = specular = vec3(0);
-        return;
-    }
-
-    diffuse  = nl * indir.radiance * evalBRDFLambertian(1.0);
-    specular = nl * indir.radiance * evalBRDFSmithGGX(surf.normal, surf.toViewerDir, l, surf.roughness, surf.specularColor);
-
-    oneOverPdf = min(oneOverPdf, 20.0);
-    diffuse  = clamp(diffuse * oneOverPdf, vec3(0.0), vec3(25.0));
-    specular = clamp(specular * oneOverPdf, vec3(0.0), vec3(25.0));
-}
-
-float targetPdfForIndirectSample(const SampleIndirect s)
-{
-    return getLuminance(s.radiance);
-}
-
-bool testSurfaceForReuseIndirect(
-    const ivec3 curChRenderArea, const ivec2 otherPix,
-    float curDepth, float otherDepth,
-    const vec3 curNormal, const vec3 otherNormal)
-{
-    const float DepthThreshold = 0.05;
-    const float NormalThreshold = 0.85;
-
-    return 
-        testPixInRenderArea(otherPix, curChRenderArea) &&
-        (abs(curDepth - otherDepth) / abs(curDepth) < DepthThreshold) &&
-        (dot(curNormal, otherNormal) > NormalThreshold);
-}
-
-
-
-
-
-#define TEMPORAL_SAMPLES_INDIR    1
-#define TEMPORAL_RADIUS_INDIR_MAX 2.0
-
-#define SPATIAL_SAMPLES_INDIR 8
-#define SPATIAL_RADIUS_INDIR  mix( 8.0, 32.0, clamp( globalUniform.renderHeight / 1080.0, 0.0, 1.0 ) ) 
-
-#define DEBUG_TRACE_BIAS_CORRECT_RAY 0
-
-
 
 #ifdef RT_RAYGEN_INDIRECT_INIT
 void main()
@@ -244,196 +169,4 @@ void main()
 
     restirIndirect_StoreInitialSample( pix, initial, oneOverSourcePdf );
 }
-#endif // RT_RAYGEN_INDIRECT_INIT
-
-
-
-#ifdef RT_RAYGEN_INDIRECT_FINAL
-ReservoirIndirect loadInitialSampleAsReservoir( const ivec2 pix )
-{
-    float          oneOverSourcePdf;
-    SampleIndirect s         = restirIndirect_LoadInitialSample( pix, oneOverSourcePdf );
-    float          targetPdf = targetPdfForIndirectSample( s );
-
-    ReservoirIndirect r = emptyReservoirIndirect();
-    updateReservoirIndirect( r, s, targetPdf, oneOverSourcePdf, 0.5 );
-    return r;
-}
-
-void main()
-{
-    const ivec2 pix  = ivec2( gl_LaunchIDEXT.xy );
-    const uint  seed = getRandomSeed( pix, globalUniform.frameId );
-    uint        salt = RANDOM_SALT_RESAMPLE_INDIRECT_BASE;
-
-    Surface surf = fetchGbufferSurface( pix );
-    surf.position += surf.toViewerDir * RAY_ORIGIN_LEAK_BIAS;
-
-    if( surf.isSky )
-    {
-        return;
-    }
-
-
-    ReservoirIndirect combined = loadInitialSampleAsReservoir( pix );
-
-
-    // assuming that pix is checkerboarded
-    const ivec3 chRenderArea = getCheckerboardedRenderArea( pix );
-    const float motionZ           = texelFetch( framebufMotion_Sampler, pix, 0 ).z;
-    const float depthCur          = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
-    const vec2  posPrev           = getPrevScreenPos( framebufMotion_Sampler, pix );
-
-    int spatialSamplesCount = int( SPATIAL_SAMPLES_INDIR * getDiffuseWeight( surf.roughness ) );
-
-
-    for( int pixIndex = 0; pixIndex < TEMPORAL_SAMPLES_INDIR; pixIndex++ )
-    {
-        // TODO: need low discrepancy noise
-        ivec2 pp;
-        {
-            vec2 rndOffset = rnd8_4( seed, salt++ ).xy * 2.0 - 1.0;
-            rndOffset *= square( getDiffuseWeight( surf.roughness ) );
-
-            pp = ivec2( floor( posPrev + rndOffset * TEMPORAL_RADIUS_INDIR_MAX ) );
-        }
-
-        {
-            if( isSkyPix( pp ) )
-            {
-                continue;
-            }
-        }
-        {
-            const float depthPrev  = texelFetch( framebufDepthWorld_Prev_Sampler, pp, 0 ).r;
-            const vec3  normalPrev = texelFetchNormal_Prev( pp );
-
-            if( !testSurfaceForReuseIndirect(
-                    chRenderArea, pp, depthCur, depthPrev - motionZ, surf.normal, normalPrev ) )
-            {
-                continue;
-            }
-        }
-
-        ReservoirIndirect temporal = restirIndirect_LoadReservoir_Prev( pp );
-        if( isChangedLightsDeltaSignificant( temporal.selected.position,
-                                             temporal.selected.normal,
-                                             getLuminance( temporal.selected.radiance ) ) )
-        {
-            continue;
-        }
-        // renormalize to prevent precision problems
-        normalizeReservoirIndirect( temporal, 2 );
-
-        float rnd = rnd16( seed, salt++ );
-        updateCombinedReservoirIndirect( combined, temporal, rnd );
-    }
-
-
-
-    {
-        uint nobiasM = combined.M; 
-
-        for( int pixIndex = 0; pixIndex < spatialSamplesCount; pixIndex++ )
-        {
-            ivec2 pp;
-            {
-                vec2 rndOffset = rnd8_4( seed, salt++ ).xy * 2.0 - 1.0;
-                pp = pix + ivec2( rndOffset * SPATIAL_RADIUS_INDIR );
-            }
-
-            {
-                if( isSkyPix( pp ) )
-                {
-                    continue;
-                }
-
-                const float depthOther  = texelFetch( framebufDepthWorld_Sampler, pp, 0 ).r;
-                const vec3  normalOther = texelFetchNormal( pp );
-
-                if( !testSurfaceForReuseIndirect(
-                        chRenderArea, pp, depthCur, depthOther, surf.normal, normalOther ) )
-                {
-                    continue;
-                }
-            }
-
-            ReservoirIndirect reservoir_q = loadInitialSampleAsReservoir( pp );
-
-            float oneOverJacobian;
-            {
-                const vec3 x1_r = surf.position;
-                const vec3 x1_q = texelFetch( framebufSurfacePosition_Sampler, pp, 0 ).xyz;
-
-                const vec3 x2_q = reservoir_q.selected.position;
-                const vec3 n2_q = reservoir_q.selected.normal;
-
-                const DirectionAndLength phi_r = calcDirectionAndLengthSafe( x2_q, x1_r );
-                const DirectionAndLength phi_q = calcDirectionAndLengthSafe( x2_q, x1_q );
-
-                oneOverJacobian =
-                    safePositiveRcp( getGeometryFactorClamped( n2_q, phi_r.dir, phi_r.len ) ) *
-                    getGeometryFactorClamped( n2_q, phi_q.dir, phi_q.len );
-
-    #if SHIPPING_HACK
-                oneOverJacobian = clamp( oneOverJacobian, 0.0, 1.0 );
-    #endif
-            }
-
-            float targetPdf_curSurf = 0.0;
-
-#if DEBUG_TRACE_BIAS_CORRECT_RAY
-            if( !traceShadowRay(
-                    surf.instCustomIndex, surf.position, reservoir_q.selected.position, false ) )
 #endif
-            {
-                targetPdf_curSurf =
-                    targetPdfForIndirectSample( reservoir_q.selected ) * oneOverJacobian;
-            }
-
-            float rnd = rnd16( seed, salt++ );
-            updateCombinedReservoirIndirect_newSurf(
-                combined, reservoir_q, targetPdf_curSurf, rnd );
-
-            if( targetPdf_curSurf > 0.0 )
-            {
-                nobiasM += reservoir_q.M;
-            }
-        }
-
-        combined.M = nobiasM;
-    }
-
-    restirIndirect_StoreReservoir( pix, combined );
-
-
-
-    vec3 diffuse, specular;
-    shade( surf, combined.selected, calcSelectedSampleWeightIndirect( combined ), diffuse, specular );
-
-    const vec3 surfToHitPoint = combined.selected.position - surf.position;
-    float indirHitDist = length( surfToHitPoint );
-    if( indirHitDist <= 0.0 || isnan( indirHitDist ) || isinf( indirHitDist ) )
-    {
-        indirHitDist = 0.0;
-    }
-
-    vec4 prevDist = texelFetch( framebufViewDirection_Sampler, pix, 0 );
-    float directDist = prevDist.w;
-    if( directDist <= 0.0 || isnan( directDist ) || isinf( directDist ) )
-    {
-        directDist = 0.0;
-    }
-
-    const vec3 demodIndir = demodulateSpecular( specular, surf.specularColor );
-    const vec3 direct = texelFetchUnfilteredSpecular( pix );
-    float hitDist = ( ( getLuminance( direct ) < getLuminance( demodIndir ) || directDist >= 9000.0 ) && indirHitDist > 0.0 ) ? indirHitDist : directDist;
-
-    imageStore( framebufViewDirection, pix, vec4( -surf.toViewerDir, hitDist ) );
-
-    imageStoreUnfilteredSpecular( pix,
-                                  direct + demodIndir );
-
-    imageStoreUnfilteredIndir( pix, diffuse );
-}
-#endif // RT_RAYGEN_INDIRECT_FINAL

@@ -68,9 +68,8 @@
 #define SBT_INDEX_RAYGEN_REFL_REFR (1)
 #define SBT_INDEX_RAYGEN_DIRECT (2)
 #define SBT_INDEX_RAYGEN_INDIRECT_INIT (3)
-#define SBT_INDEX_RAYGEN_INDIRECT_FINAL (4)
-#define SBT_INDEX_RAYGEN_INITIAL_RESERVOIRS (5)
-#define SBT_INDEX_RAYGEN_VOLUMETRIC (6)
+#define SBT_INDEX_RAYGEN_INITIAL_RESERVOIRS (4)
+#define SBT_INDEX_RAYGEN_VOLUMETRIC (5)
 #define SBT_INDEX_MISS_DEFAULT (0)
 #define SBT_INDEX_MISS_SHADOW (1)
 #define SBT_INDEX_HITGROUP_FULLY_OPAQUE (0)
@@ -536,7 +535,7 @@ layout(set = DESC_SET_FRAMEBUFFERS, binding = 51, rgba32ui) uniform uimage2D fra
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 52, rgba32ui) uniform uimage2D framebufReservoirsInitial;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 53, rgba16f) uniform image2D framebufNrdDiffuseHitDist;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 54, rgba16f) uniform image2D framebufNrdSpecularHitDist;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 55, rgba16f) uniform image2D framebufNrdNormalRoughness;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 55, rgb10_a2) uniform image2D framebufNrdNormalRoughness;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 56, r32f) uniform image2D framebufNrdViewZ;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 57, rgba16f) uniform image2D framebufNrdOutDiffuse;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 58, rgba16f) uniform image2D framebufNrdOutSpecular;

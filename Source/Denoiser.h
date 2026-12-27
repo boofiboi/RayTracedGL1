@@ -88,6 +88,7 @@ private:
     RgFloat2D prevJitter;
 
     NrdDenoiserMethod currentMethod;
+    NrdDenoiserMethod initializedMethod;
 
 #ifdef RG_USE_NVIDIA_NRD
     nrd::Integration nrdIntegration;

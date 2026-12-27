@@ -64,6 +64,11 @@ void main()
     const int x = int( gl_GlobalInvocationID.x );
     const int y = int( gl_GlobalInvocationID.y );
 
+    if( x >= VOLUMETRIC_SIZE_X || y >= VOLUMETRIC_SIZE_Y )
+    {
+        return;
+    }
+
 
     vec4 accum = texelFetch( g_volumetric_Sampler, ivec3( x, y, 0 ), 0 );
     store( ivec3( x, y, 0 ), accum );

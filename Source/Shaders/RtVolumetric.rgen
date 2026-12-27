@@ -94,6 +94,19 @@ void main()
         return;
     }
 
+    float scattering = globalUniform.volumeScattering * 0.001;
+    float absorbtion = 0.0;
+
+    if( globalUniform.illumVolumeEnable == 0 &&
+        globalUniform.volumeLightSourceIndex == LIGHT_INDEX_NONE &&
+        globalUniform.volumeFallbackSrcExists == 0 )
+    {
+        imageStore( g_volumetric,
+                    cell,
+                    vec4( globalUniform.volumeAmbient.rgb * scattering, scattering + absorbtion ) );
+        return;
+    }
+
     vec3       center   = volume_getCenter( cell );
     const vec3 toviewer = normalize( globalUniform.cameraPosition.xyz - center );
 
@@ -119,7 +132,6 @@ void main()
         uint seed =
             getRandomSeed( ivec2( cell.x + cell.z, cell.y + 19 * cell.z ), globalUniform.frameId );
 
-        // TODO: processDirectIllumination without normals
         vec3 n = safeNormalize( toviewer );
 
         Surface s;
@@ -150,11 +162,6 @@ void main()
         lighting += globalUniform.volumeLightMult * radiance *
                     phaseFunction_Schlick( -lightdir, toviewer, globalUniform.volumeAsymmetry );
     }
-
-
-    float scattering = globalUniform.volumeScattering * 0.001;
-    float absorbtion = 0.0;
-
 
     imageStore( g_volumetric, cell, vec4( lighting * scattering, scattering + absorbtion ) );
     if( globalUniform.illumVolumeEnable != 0 )
