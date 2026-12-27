@@ -46,11 +46,15 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     reblurSettings.maxAccumulatedFrameNum = 20;
     reblurSettings.maxFastAccumulatedFrameNum = 4;
     reblurSettings.maxStabilizedFrameNum = 20;
-    reblurSettings.historyFixFrameNum = 3;
+    reblurSettings.historyFixFrameNum = 1;
+    reblurSettings.historyFixBasePixelStride = 4;
+    reblurSettings.historyFixAlternatePixelStride = 4;
+    reblurSettings.maxBlurRadius = 15.0f;
+    reblurSettings.convergenceSettings.b = 0.8f;
     reblurSettings.diffusePrepassBlurRadius = 0.0f;
     reblurSettings.specularPrepassBlurRadius = 30.0f;
     reblurSettings.usePrepassOnlyForSpecularMotionEstimation = true;
-    reblurSettings.minHitDistanceWeight = 0.02f;
+    reblurSettings.minHitDistanceWeight = 0.01f;
     reblurSettings.antilagSettings.luminanceSigmaScale = 2.0f;
     reblurSettings.antilagSettings.luminanceSensitivity = 3.0f;
     reblurSettings.fastHistoryClampingSigmaScale = 1.5f;
@@ -141,18 +145,19 @@ void RTGL1::Denoiser::UpdatePerFrameSettings( double wallTimeDelta, float worldS
         const float realFps = std::clamp( 1.0f / std::max( smoothedFrameTimeSec, 0.002f ), 15.0f, 121.0f );
         const uint32_t maxAccum = std::clamp( nrd::GetMaxAccumulatedFrameNum( 0.33f, realFps ), 6u, 30u );
         const uint32_t maxFast = std::clamp( maxAccum / 5u, 2u, maxAccum - 1u );
-        const uint32_t histFix = std::min( 3u, maxFast - 1u );
+        const uint32_t reblurHistFix = std::min( 1u, maxFast - 1u );
+        const uint32_t relaxHistFix = std::min( 3u, maxFast - 1u );
 
         reblurSettings.maxAccumulatedFrameNum = maxAccum;
         reblurSettings.maxFastAccumulatedFrameNum = maxFast;
         reblurSettings.maxStabilizedFrameNum = maxAccum;
-        reblurSettings.historyFixFrameNum = histFix;
+        reblurSettings.historyFixFrameNum = reblurHistFix;
 
         relaxSettings.diffuseMaxAccumulatedFrameNum = maxAccum;
         relaxSettings.specularMaxAccumulatedFrameNum = maxAccum;
         relaxSettings.diffuseMaxFastAccumulatedFrameNum = maxFast;
         relaxSettings.specularMaxFastAccumulatedFrameNum = maxFast;
-        relaxSettings.historyFixFrameNum = histFix;
+        relaxSettings.historyFixFrameNum = relaxHistFix;
     }
 #else
     ( void )wallTimeDelta;

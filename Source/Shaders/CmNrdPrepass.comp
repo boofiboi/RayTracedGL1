@@ -229,9 +229,8 @@ void main()
     }
     else if (signedDirectHitDist > 0.0)
     {
-        const float lightDist = clamp(signedDirectHitDist, 0.01, globalUniform.rayLength);
-        const float w = min(directDiffLum / (directDiffLum + indirDiffLum + NRD_EPS_VAL), 0.5);
-        diffHitDist = mix(specHitDist, lightDist, w);
+        const float w = directDiffLum / (directDiffLum + indirDiffLum + NRD_EPS_VAL);
+        diffHitDist = mix(specHitDist, globalUniform.rayLength, w);
     }
 
     const vec3 albedo = texelFetch(framebufAlbedo_Sampler, pix, 0).rgb;

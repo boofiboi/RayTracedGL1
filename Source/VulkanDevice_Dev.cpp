@@ -279,6 +279,9 @@ void RTGL1::VulkanDevice::Dev_Draw() const
                 ImGui::SliderFloat( "Specular Prepass Blur Radius", &s.specularPrepassBlurRadius, 0.0f, 100.0f, "%.1f" );
                 ImGui::Checkbox( "Spec Prepass MV Only", &s.usePrepassOnlyForSpecularMotionEstimation );
                 ImGui::SliderFloat( "Min Hit Distance Weight", &s.minHitDistanceWeight, 0.001f, 0.2f, "%.3f" );
+                ImGui::SliderInt( "History Fix Stride", reinterpret_cast< int* >( &s.historyFixBasePixelStride ), 1, 20 );
+                s.historyFixAlternatePixelStride = s.historyFixBasePixelStride;
+                ImGui::SliderFloat( "Convergence b", &s.convergenceSettings.b, 0.05f, 1.0f, "%.2f" );
                 ImGui::BeginDisabled( denoiser->GetAdaptiveAccumulation() );
                 ImGui::SliderInt( "Max History Frames", reinterpret_cast< int* >( &s.maxAccumulatedFrameNum ), 1, 63 );
                 ImGui::SliderInt( "Max Fast History Frames", reinterpret_cast< int* >( &s.maxFastAccumulatedFrameNum ), 1, 30 );
