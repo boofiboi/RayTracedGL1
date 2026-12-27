@@ -44,8 +44,8 @@ void shade( const Surface surf, const SampleIndirect indir, float oneOverPdf,
     specular = nl * indir.radiance * evalBRDFSmithGGX( surf.normal, surf.toViewerDir, l, surf.roughness, surf.specularColor );
 
     oneOverPdf = min( oneOverPdf, 20.0 );
-    diffuse  = clamp( diffuse * oneOverPdf, vec3( 0.0 ), vec3( 25.0 ) );
-    specular = clamp( specular * oneOverPdf, vec3( 0.0 ), vec3( 25.0 ) );
+    diffuse *= oneOverPdf;
+    specular *= oneOverPdf;
 }
 
 float targetPdfForIndirectSample( const SampleIndirect s )

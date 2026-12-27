@@ -31,8 +31,8 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     , renderWidth( 0 )
     , renderHeight( 0 )
     , prevJitter{}
-    , currentMethod( NrdDenoiserMethod::Reblur )
-    , initializedMethod( NrdDenoiserMethod::Reblur )
+    , currentMethod( NrdDenoiserMethod::Relax )
+    , initializedMethod( NrdDenoiserMethod::Relax )
     , adaptiveAccumulation( true )
     , smoothedFrameTimeSec( 1.0f / 60.0f )
 #ifdef RG_USE_NVIDIA_NRD
@@ -43,21 +43,23 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
 #endif
 {
 #ifdef RG_USE_NVIDIA_NRD
-    reblurSettings.maxAccumulatedFrameNum = 20;
-    reblurSettings.maxFastAccumulatedFrameNum = 4;
-    reblurSettings.maxStabilizedFrameNum = 20;
-    reblurSettings.historyFixFrameNum = 1;
-    reblurSettings.historyFixBasePixelStride = 4;
-    reblurSettings.historyFixAlternatePixelStride = 4;
-    reblurSettings.maxBlurRadius = 15.0f;
-    reblurSettings.convergenceSettings.b = 0.8f;
+    reblurSettings.maxAccumulatedFrameNum = 8;
+    reblurSettings.maxFastAccumulatedFrameNum = 2;
+    reblurSettings.maxStabilizedFrameNum = 1;
+    reblurSettings.historyFixFrameNum = 0;
+    reblurSettings.historyFixBasePixelStride = 2;
+    reblurSettings.historyFixAlternatePixelStride = 2;
+    reblurSettings.minBlurRadius = 0.5f;
+    reblurSettings.maxBlurRadius = 4.5f;
+    reblurSettings.convergenceSettings.s = 4.0f;
+    reblurSettings.convergenceSettings.b = 1.0f;
     reblurSettings.diffusePrepassBlurRadius = 0.0f;
     reblurSettings.specularPrepassBlurRadius = 30.0f;
     reblurSettings.usePrepassOnlyForSpecularMotionEstimation = true;
-    reblurSettings.minHitDistanceWeight = 0.01f;
-    reblurSettings.antilagSettings.luminanceSigmaScale = 2.0f;
-    reblurSettings.antilagSettings.luminanceSensitivity = 3.0f;
-    reblurSettings.fastHistoryClampingSigmaScale = 1.5f;
+    reblurSettings.minHitDistanceWeight = 0.002f;
+    reblurSettings.antilagSettings.luminanceSigmaScale = 0.35f;
+    reblurSettings.antilagSettings.luminanceSensitivity = 0.25f;
+    reblurSettings.fastHistoryClampingSigmaScale = 1.0f;
     reblurSettings.enableAntiFirefly = true;
     reblurSettings.responsiveAccumulationSettings.roughnessThreshold = 0.1f;
     reblurSettings.responsiveAccumulationSettings.minAccumulatedFrameNum = 2;
@@ -69,13 +71,15 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
 
     relaxSettings.diffusePrepassBlurRadius = 0.0f;
     relaxSettings.specularPrepassBlurRadius = 0.0f;
-    relaxSettings.diffuseMaxAccumulatedFrameNum = 20;
-    relaxSettings.specularMaxAccumulatedFrameNum = 20;
-    relaxSettings.diffuseMaxFastAccumulatedFrameNum = 4;
-    relaxSettings.specularMaxFastAccumulatedFrameNum = 4;
-    relaxSettings.historyFixFrameNum = 3;
-    relaxSettings.fastHistoryClampingSigmaScale = 1.5f;
-    relaxSettings.minHitDistanceWeight = 0.02f;
+    relaxSettings.diffuseMaxAccumulatedFrameNum = 12;
+    relaxSettings.specularMaxAccumulatedFrameNum = 12;
+    relaxSettings.diffuseMaxFastAccumulatedFrameNum = 3;
+    relaxSettings.specularMaxFastAccumulatedFrameNum = 3;
+    relaxSettings.historyFixFrameNum = 1;
+    relaxSettings.historyFixBasePixelStride = 4;
+    relaxSettings.historyFixAlternatePixelStride = 4;
+    relaxSettings.fastHistoryClampingSigmaScale = 1.1f;
+    relaxSettings.minHitDistanceWeight = 0.005f;
     relaxSettings.confidenceDrivenRelaxationMultiplier = 0.0f;
     relaxSettings.confidenceDrivenLuminanceEdgeStoppingRelaxation = 0.0f;
     relaxSettings.atrousIterationNum = 5;
@@ -143,14 +147,14 @@ void RTGL1::Denoiser::UpdatePerFrameSettings( double wallTimeDelta, float worldS
     if( adaptiveAccumulation )
     {
         const float realFps = std::clamp( 1.0f / std::max( smoothedFrameTimeSec, 0.002f ), 15.0f, 121.0f );
-        const uint32_t maxAccum = std::clamp( nrd::GetMaxAccumulatedFrameNum( 0.33f, realFps ), 6u, 30u );
-        const uint32_t maxFast = std::clamp( maxAccum / 5u, 2u, maxAccum - 1u );
-        const uint32_t reblurHistFix = std::min( 1u, maxFast - 1u );
-        const uint32_t relaxHistFix = std::min( 3u, maxFast - 1u );
+        const uint32_t maxAccum = std::clamp( nrd::GetMaxAccumulatedFrameNum( 0.13f, realFps ), 6u, 12u );
+        const uint32_t maxFast = 2u;
+        const uint32_t reblurHistFix = 0u;
+        const uint32_t relaxHistFix = 1u;
 
         reblurSettings.maxAccumulatedFrameNum = maxAccum;
         reblurSettings.maxFastAccumulatedFrameNum = maxFast;
-        reblurSettings.maxStabilizedFrameNum = maxAccum;
+        reblurSettings.maxStabilizedFrameNum = 1;
         reblurSettings.historyFixFrameNum = reblurHistFix;
 
         relaxSettings.diffuseMaxAccumulatedFrameNum = maxAccum;
@@ -329,13 +333,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_IS_SKY,
             FI::FB_IMAGE_INDEX_THROUGHPUT,
             FI::FB_IMAGE_INDEX_SURFACE_POSITION,
-            FI::FB_IMAGE_INDEX_SURFACE_POSITION_PREV,
             FI::FB_IMAGE_INDEX_NORMAL,
-            FI::FB_IMAGE_INDEX_NORMAL_PREV,
             FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS,
-            FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS_PREV,
-            FI::FB_IMAGE_INDEX_DEPTH_WORLD,
-            FI::FB_IMAGE_INDEX_DEPTH_WORLD_PREV,
             FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
             FI::FB_IMAGE_INDEX_DIRECT_HIT_DIST,
             FI::FB_IMAGE_INDEX_INDIR_LIGHT_DIR,
@@ -348,6 +347,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_SPEC_SH1,
             FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
+            FI::FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW,
             FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE,
             FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE,
         };
@@ -438,7 +438,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         commonSettings.motionVectorScale[ 2 ] = 1.0f;
         commonSettings.isMotionVectorInWorldSpace = false;
 
-        const bool hasChangedLights = false;
+        const bool isConfidenceAvailable = uniform->GetData()->frameId != 0;
 
         const float safeWorldScale =
             uniform->GetData()->waterWorldScale > 1e-5f ? uniform->GetData()->waterWorldScale : 0.025f;
@@ -447,7 +447,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         commonSettings.denoisingRange = uniform->GetData()->rayLength;
         commonSettings.strandThickness = 80e-6f / safeWorldScale;
         commonSettings.frameIndex = uniform->GetData()->frameId;
-        commonSettings.isHistoryConfidenceAvailable = hasChangedLights;
+        commonSettings.isHistoryConfidenceAvailable = isConfidenceAvailable;
         commonSettings.enableValidation = enableValidation;
         commonSettings.accumulationMode =
             needsClearAndRestart
@@ -486,7 +486,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         setupResource( nrd::ResourceType::IN_NORMAL_ROUGHNESS, FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS );
         setupResource( nrd::ResourceType::IN_VIEWZ, FI::FB_IMAGE_INDEX_NRD_VIEW_Z );
         setupResource( nrd::ResourceType::IN_MV, FI::FB_IMAGE_INDEX_MOTION_DLSS );
-        if( hasChangedLights )
+        if( isConfidenceAvailable )
         {
             setupResource( nrd::ResourceType::IN_DIFF_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE );
             setupResource( nrd::ResourceType::IN_SPEC_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE );

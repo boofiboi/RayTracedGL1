@@ -87,14 +87,16 @@ vec3 processSecondDiffuseBounce(const uint seed, const Surface surf, const vec3 
                                         emis);
     emis *= globalUniform.emissionMapBoost;
 
+    const float brdfWeight = max(dot(surf.normal, bounceDir), 0.0) * evalBRDFLambertian(1.0) * min(oneOverPdf, 10.0);
+
     if (hitSurf.isSky)
     {
-        return clamp(getSky(bounceDir) * min(oneOverPdf, 4.0), vec3(0.0), vec3(15.0));
+        return getSky(bounceDir) * brdfWeight;
     }
 
     const vec3 diffuse = processDirectIllumination(seed, hitSurf, 2);
 
-    return clamp((emis + diffuse) * hitSurf.albedo * min(oneOverPdf, 4.0), vec3(0.0), vec3(15.0));
+    return (emis + diffuse) * hitSurf.albedo * brdfWeight;
 }
 
 SampleIndirect processIndirect( const uint seed, const Surface surf, out float oneOverSourcePdf )
@@ -123,7 +125,7 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
         SampleIndirect s;
         s.position  = surf.position + bounceDir * MAX_RAY_LENGTH;
         s.normal    = -bounceDir;
-        s.radiance  = clamp(getSky(bounceDir), vec3(0.0), vec3(20.0));
+        s.radiance  = getSky(bounceDir);
         
         return s;
     }
@@ -143,7 +145,7 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
     SampleIndirect s;
     s.position  = hitSurf.position;
     s.normal    = hitSurf.normal;
-    s.radiance  = clamp((emis + diffuse) * hitSurf.albedo, vec3(0.0), vec3(25.0));
+    s.radiance  = (emis + diffuse) * hitSurf.albedo;
 
     return s;
 }

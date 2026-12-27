@@ -72,6 +72,13 @@ void main()
     bloom += globalUniform.lensDirtIntensity * sampleDirtTexture( uv ) *
              textureLod( framebufBloom_Mip8_Sampler, uv, 0 ).rgb;
 
-    vec3 c = effect_loadFromSource( pix ) + bloom;
+    bloom = max( bloom, vec3( 0.0 ) );
+    const float maxBloom = max( bloom.r, max( bloom.g, bloom.b ) );
+    bloom += vec3( max( 0.0, maxBloom - 0.5 ) * 0.15 );
+
+    const vec3 src = clamp( effect_loadFromSource( pix ), vec3( 0.0 ), vec3( 1.0 ) );
+    const vec3 hdr = src / max( vec3( 1.0 ) - src * 0.95, vec3( 0.05 ) );
+    const vec3 sum = hdr + bloom;
+    const vec3 c = sum / ( vec3( 1.0 ) + sum * 0.95 );
     effect_storeToTarget( c, pix );
 }

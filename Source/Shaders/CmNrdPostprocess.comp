@@ -49,15 +49,14 @@ void main()
     vec3 diffC1 = texelFetch(framebufNrdOutDiffSh1_Sampler, pix, 0).xyz;
     vec3 specC1 = texelFetch(framebufNrdOutSpecSh1_Sampler, pix, 0).xyz;
 
-    if (push.denoiserType == 0)
+    diffuse = nrdYCoCgToLinear(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb);
+    spec = nrdYCoCgToLinear(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb);
+
+    if (push.denoiserType != 0)
     {
-        diffuse = nrdYCoCgToLinear(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb);
-        spec = nrdYCoCgToLinear(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb);
-    }
-    else
-    {
-        diffuse = max(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb, vec3(0.0));
-        spec = max(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb, vec3(0.0));
+        const float invRelaxScale = 1.0 / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+        diffuse *= invRelaxScale;
+        spec *= invRelaxScale;
     }
 
     vec3 normal = texelFetchNormal(cbp);

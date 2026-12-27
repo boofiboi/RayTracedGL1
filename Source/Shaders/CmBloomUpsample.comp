@@ -31,24 +31,6 @@ layout(local_size_x = COMPUTE_BLOOM_UPSAMPLE_GROUP_SIZE_X, local_size_y = COMPUT
 // for upsampling, stepIndex is decreasing by 1 on each step
 layout (constant_id = 0) const uint stepIndex = 0;
 
-vec2 getInverseSrcSize()
-{
-    return vec2(float(1 << (stepIndex + 1)) / globalUniform.renderWidth, float(1 << (stepIndex + 1)) / globalUniform.renderHeight);
-}
-
-vec2 getInverseUpscampledSize()
-{
-    return vec2(float(1 << stepIndex) / globalUniform.renderWidth, float(1 << stepIndex) / globalUniform.renderHeight);
-}
-
-// get UV coords in [0..1] range
-vec2 getSrcUV( const ivec2 upsampledPix )
-{
-    // additional half-pixel in src size
-    return ( vec2( upsampledPix ) + 0.5 ) * getInverseUpscampledSize() +
-           ( vec2( 0.5 ) * getInverseSrcSize() );
-}
-
 vec3 getSample(sampler2D srcSampler, const vec2 uv)
 {
     return textureLod(srcSampler, uv, 0).rgb;
@@ -56,7 +38,7 @@ vec3 getSample(sampler2D srcSampler, const vec2 uv)
 
 vec3 filterTent3x3(sampler2D srcSampler, const vec2 centerUV)
 {
-    const vec2 invSrcSize = getInverseSrcSize();
+    const vec2 invSrcSize = 1.0 / vec2(textureSize(srcSampler, 0));
 
     const vec2 offsets[] = 
     {
@@ -84,14 +66,26 @@ vec3 filterTent3x3(sampler2D srcSampler, const vec2 centerUV)
 
 void main()
 {
-    // each step upsamples source by 2
     const ivec2 upsampledPix = ivec2(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y);
-    const vec2 srcUV = getSrcUV(upsampledPix);
+    ivec2 dstSize = ivec2(1);
+    switch (stepIndex)
+    {
+        case 7: dstSize = imageSize(framebufBloom_Mip7); break;
+        case 6: dstSize = imageSize(framebufBloom_Mip6); break;
+        case 5: dstSize = imageSize(framebufBloom_Mip5); break;
+        case 4: dstSize = imageSize(framebufBloom_Mip4); break;
+        case 3: dstSize = imageSize(framebufBloom_Mip3); break;
+        case 2: dstSize = imageSize(framebufBloom_Mip2); break;
+        case 1: dstSize = imageSize(framebufBloom_Mip1); break;
+        case 0: dstSize = imageSize(framebufBloom_Result); break;
+    }
 
-    if (srcUV.x > 1.0 || srcUV.y > 1.0)
+    if (upsampledPix.x >= dstSize.x || upsampledPix.y >= dstSize.y)
     {
         return;
     }
+
+    const vec2 srcUV = (vec2(upsampledPix) + 0.5) / vec2(dstSize);
 
     switch (stepIndex)
     {

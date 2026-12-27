@@ -10,6 +10,11 @@
 #define NRD_REJITTER_AMPLITUDE 2.0
 #define NRD_REJITTER_VIEWZ_THRESHOLD 0.05
 
+float getNrdRelaxRadianceScale(uint directionalLightExists)
+{
+    return directionalLightExists != 0u ? (1.0 / 32.0) : 1.0;
+}
+
 vec2 nrdOctEncodeDir(vec3 n)
 {
     float l1 = abs(n.x) + abs(n.y) + abs(n.z);

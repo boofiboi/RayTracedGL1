@@ -874,8 +874,9 @@ FRAMEBUFFERS = {
     "NrdOutSpecSh1"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdDiffConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
     "NrdSpecConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
+    "NrdConfidenceRaw"                  : (TYPE_UNORM8,     COMPONENT_RG,   0),
     "NrdValidation"                     : (TYPE_UNORM8,     COMPONENT_RGBA, 0),
-    "DirectHitDist"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "DirectHitDist"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, FRAMEBUF_FLAGS_STORE_PREV),
     "IndirLightDir"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
 }
 

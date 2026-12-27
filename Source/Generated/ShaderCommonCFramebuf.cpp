@@ -2,7 +2,7 @@
 
 #include "ShaderCommonCFramebuf.h"
 
-const uint32_t RTGL1::ShFramebuffers_Count = 69;
+const uint32_t RTGL1::ShFramebuffers_Count = 71;
 
 const VkFormat RTGL1::ShFramebuffers_Formats[] = 
 {
@@ -72,7 +72,9 @@ const VkFormat RTGL1::ShFramebuffers_Formats[] =
     VK_FORMAT_R16G16B16A16_SFLOAT,
     VK_FORMAT_R8_UNORM,
     VK_FORMAT_R8_UNORM,
+    VK_FORMAT_R8G8_UNORM,
     VK_FORMAT_R8G8B8A8_UNORM,
+    VK_FORMAT_R16G16B16A16_SFLOAT,
     VK_FORMAT_R16G16B16A16_SFLOAT,
     VK_FORMAT_R16G16B16A16_SFLOAT,
 };
@@ -130,6 +132,8 @@ const RTGL1::FramebufferImageFlags RTGL1::ShFramebuffers_Flags[] =
     RTGL1::FB_IMAGE_FLAGS_FRAMEBUF_FLAGS_FORCE_SIZE_BLOOM | RTGL1::FB_IMAGE_FLAGS_FRAMEBUF_FLAGS_BILINEAR_SAMPLER,
     RTGL1::FB_IMAGE_FLAGS_FRAMEBUF_FLAGS_BILINEAR_SAMPLER,
     RTGL1::FB_IMAGE_FLAGS_FRAMEBUF_FLAGS_UPSCALED_SIZE | RTGL1::FB_IMAGE_FLAGS_FRAMEBUF_FLAGS_USAGE_TRANSFER,
+    0,
+    0,
     0,
     0,
     0,
@@ -221,6 +225,8 @@ const uint32_t RTGL1::ShFramebuffers_Bindings[] =
     66,
     67,
     68,
+    69,
+    70,
 };
 
 const uint32_t RTGL1::ShFramebuffers_BindingsSwapped[] = 
@@ -293,13 +299,13 @@ const uint32_t RTGL1::ShFramebuffers_BindingsSwapped[] =
     65,
     66,
     67,
+    69,
     68,
+    70,
 };
 
 const uint32_t RTGL1::ShFramebuffers_Sampler_Bindings[] = 
 {
-    69,
-    70,
     71,
     72,
     73,
@@ -367,48 +373,50 @@ const uint32_t RTGL1::ShFramebuffers_Sampler_Bindings[] =
     135,
     136,
     137,
+    138,
+    139,
+    140,
+    141,
 };
 
 const uint32_t RTGL1::ShFramebuffers_Sampler_BindingsSwapped[] = 
 {
-    69,
-    70,
-    72,
     71,
+    72,
     74,
     73,
     76,
     75,
-    77,
     78,
+    77,
     79,
     80,
     81,
     82,
-    84,
     83,
+    84,
     86,
     85,
-    87,
     88,
+    87,
     89,
     90,
     91,
-    93,
     92,
-    94,
+    93,
     95,
+    94,
     96,
     97,
     98,
     99,
     100,
-    102,
     101,
+    102,
     104,
     103,
-    105,
     106,
+    105,
     107,
     108,
     109,
@@ -422,10 +430,10 @@ const uint32_t RTGL1::ShFramebuffers_Sampler_BindingsSwapped[] =
     117,
     118,
     119,
-    121,
     120,
-    122,
+    121,
     123,
+    122,
     124,
     125,
     126,
@@ -440,6 +448,10 @@ const uint32_t RTGL1::ShFramebuffers_Sampler_BindingsSwapped[] =
     135,
     136,
     137,
+    138,
+    140,
+    139,
+    141,
 };
 
 const char *const RTGL1::ShFramebuffers_DebugNames[] = 
@@ -510,8 +522,10 @@ const char *const RTGL1::ShFramebuffers_DebugNames[] =
     "Framebuf NrdOutSpecSh1",
     "Framebuf NrdDiffConfidence",
     "Framebuf NrdSpecConfidence",
+    "Framebuf NrdConfidenceRaw",
     "Framebuf NrdValidation",
     "Framebuf DirectHitDist",
+    "Framebuf DirectHitDist_Prev",
     "Framebuf IndirLightDir",
 };
 

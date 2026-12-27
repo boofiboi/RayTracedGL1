@@ -266,8 +266,15 @@ void PathTracer::TraceDirectllumination( const TraceParams& params )
         FI::FB_IMAGE_INDEX_DEPTH_WORLD,
         FI::FB_IMAGE_INDEX_DEPTH_GRAD,
         FI::FB_IMAGE_INDEX_SURFACE_POSITION,
+        FI::FB_IMAGE_INDEX_SURFACE_POSITION_PREV,
+        FI::FB_IMAGE_INDEX_NORMAL_PREV,
+        FI::FB_IMAGE_INDEX_DEPTH_WORLD_PREV,
+        FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS_PREV,
         FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
         FI::FB_IMAGE_INDEX_DIRECT_HIT_DIST,
+        FI::FB_IMAGE_INDEX_DIRECT_HIT_DIST_PREV,
+        FI::FB_IMAGE_INDEX_RESERVOIRS_PREV,
+        FI::FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW,
     };
     params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
 

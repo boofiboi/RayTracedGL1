@@ -4,9 +4,7 @@
 #define DESC_SET_GLOBAL_UNIFORM 1
 #define DESC_SET_LIGHT_SOURCES 2
 #include "ShaderCommonGLSLFunc.h"
-#include "Random.h"
 #include "BRDF.h"
-#include "Light.h"
 #include "NrdCommon.h"
 
 layout(local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X, local_size_y = COMPUTE_COMPOSE_GROUP_SIZE_Y, local_size_z = 1) in;
@@ -15,134 +13,6 @@ layout(push_constant) uniform NrdPrepassPush_BT
 {
     uint denoiserType;
 } push;
-
-void evalLightDemodLum(
-    const ShLightEncoded encoded,
-    const vec3 surfPos,
-    const vec3 surfNormal,
-    const vec3 toViewer,
-    float roughness,
-    const vec3 specColor,
-    out float outDiffLum,
-    out float outSpecLum)
-{
-    outDiffLum = 0.0;
-    outSpecLum = 0.0;
-
-    vec3 lightDir;
-    vec3 irr;
-    if (!getLightDirectionAndIrradiance(encoded, surfPos, surfNormal, lightDir, irr))
-    {
-        return;
-    }
-
-    const vec3 diff = irr * evalBRDFLambertian(1.0);
-    const vec3 spec = irr * evalBRDFSmithGGX(surfNormal, toViewer, lightDir, roughness, specColor);
-
-    outDiffLum = max(0.0, getLuminance(diff));
-    outSpecLum = max(0.0, getLuminance(spec));
-}
-
-void computeHistoryConfidence(
-    const ivec2 cbp,
-    const uint denoiserType,
-    float curDiffLum,
-    float curSpecLum,
-    out float outDiffConf,
-    out float outSpecConf)
-{
-    outDiffConf = 1.0;
-    outSpecConf = 1.0;
-
-    if (globalUniform.frameId == 0 || (globalUniform.changedLightCountCur == 0 && globalUniform.changedLightCountPrev == 0))
-    {
-        return;
-    }
-
-    const float depthPrev = texelFetch(framebufDepthWorld_Prev_Sampler, cbp, 0).r;
-    const vec3 worldPosPrev = texelFetch(framebufSurfacePosition_Prev_Sampler, cbp, 0).xyz;
-    vec3 normalPrev = texelFetchNormal_Prev(cbp);
-
-    if (depthPrev <= 0.0 ||
-        depthPrev >= MAX_RAY_LENGTH * 0.99 ||
-        any(isnan(worldPosPrev)) ||
-        any(greaterThan(abs(worldPosPrev), vec3(MAX_RAY_LENGTH * 10.0))) ||
-        any(isnan(normalPrev)) ||
-        dot(normalPrev, normalPrev) < 1e-4)
-    {
-        return;
-    }
-
-    normalPrev = normalize(normalPrev);
-    const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
-    const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);
-    const vec3 specColorPrev = getSpecularColor(vec3(0.5), mrPrev.x);
-    const vec3 toViewerPrev = safeNormalize(globalUniform.cameraPositionPrev.xyz - worldPosPrev);
-
-    float diffDelta = 0.0;
-    float specDelta = 0.0;
-    float diffMax = 0.0;
-    float specMax = 0.0;
-
-    const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
-    for (uint i = 0; i < countCur; i++)
-    {
-        const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
-        const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
-
-        float dCur = 0.0;
-        float sCur = 0.0;
-        evalLightDemodLum(lightSources[curIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dCur, sCur);
-
-        float dPrev = 0.0;
-        float sPrev = 0.0;
-        if (prevIdx != UINT32_MAX)
-        {
-            evalLightDemodLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
-        }
-
-        diffDelta += abs(dCur - dPrev);
-        specDelta += abs(sCur - sPrev);
-        diffMax += max(dCur, dPrev);
-        specMax += max(sCur, sPrev);
-    }
-
-    const uint countPrev = min(globalUniform.changedLightCountPrev, MAX_CHANGED_LIGHTS_COUNT);
-    for (uint i = 0; i < countPrev; i++)
-    {
-        const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
-        if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
-        {
-            float dPrev = 0.0;
-            float sPrev = 0.0;
-            evalLightDemodLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
-
-            diffDelta += dPrev;
-            specDelta += sPrev;
-            diffMax += dPrev;
-            specMax += sPrev;
-        }
-    }
-
-    const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-4;
-    const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-4;
-
-    const float diffRel = diffDelta / diffDenom;
-    const float specRel = specDelta / specDenom;
-
-    float dConf = clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0);
-    float sConf = clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0);
-
-    if (denoiserType != 0)
-    {
-        dConf *= dConf;
-        sConf *= sConf;
-    }
-
-    const float minConf = clamp(globalUniform.nrdHitDistParams.w, 0.0, 0.5);
-    outDiffConf = max(dConf, minConf);
-    outSpecConf = max(sConf, minConf);
-}
 
 void main()
 {
@@ -154,20 +24,21 @@ void main()
     }
 
     const ivec2 cbp = getCheckerboardPix(pix);
-    const bool hasChangedLights =
-        globalUniform.frameId != 0 &&
-        (globalUniform.changedLightCountCur != 0 || globalUniform.changedLightCountPrev != 0);
 
-    if (hasChangedLights)
+    if (globalUniform.frameId != 0)
     {
-        float diffConf;
-        float specConf;
-        const bool skyForConf = isSkyPix(cbp);
-        const float curDiffLum = skyForConf ? 0.0 : max(0.0, getLuminance(texelFetchUnfilteredDirect(cbp) + texelFetchUnfilteredIndir(cbp)));
-        const float curSpecLum = skyForConf ? 0.0 : max(0.0, getLuminance(texelFetchUnfilteredSpecular(cbp)));
-        computeHistoryConfidence(cbp, push.denoiserType, curDiffLum, curSpecLum, diffConf, specConf);
-        imageStore(framebufNrdDiffConfidence, pix, vec4(diffConf, 0.0, 0.0, 0.0));
-        imageStore(framebufNrdSpecConfidence, pix, vec4(specConf, 0.0, 0.0, 0.0));
+        vec2 minConf = vec2(1.0);
+        const ivec2 maxPix = ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1);
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                const ivec2 sp = clamp(pix + ivec2(dx, dy), ivec2(0), maxPix);
+                minConf = min(minConf, texelFetch(framebufNrdConfidenceRaw_Sampler, sp, 0).rg);
+            }
+        }
+        imageStore(framebufNrdDiffConfidence, pix, vec4(minConf.x, 0.0, 0.0, 0.0));
+        imageStore(framebufNrdSpecConfidence, pix, vec4(minConf.y, 0.0, 0.0, 0.0));
     }
 
     bool isSky = isSkyPix(cbp);
@@ -287,8 +158,9 @@ void main()
     }
     else
     {
-        diffRadiance = clamp(diffRadiance, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
-        specRadiance = clamp(specRadiance, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
+        const float relaxScale = getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+        diffRadiance = clamp(diffRadiance * relaxScale, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
+        specRadiance = clamp(specRadiance * relaxScale, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
 
         outDiffHitDist = vec4(diffRadiance, clamp(diffHitDist, 0.0, NRD_FP16_MAX_VAL));
         outSpecHitDist = vec4(specRadiance, clamp(specHitDist, 0.0, NRD_FP16_MAX_VAL));
