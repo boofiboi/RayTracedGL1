@@ -292,6 +292,14 @@ void PathTracer::TraceIndirectllumination( const TraceParams& params )
     {
         CmdLabel label( params.cmd, "Indirect illumination - Final" );
 
+        FI fsFinal[] = {
+            FI::FB_IMAGE_INDEX_UNFILTERED_SPECULAR,
+            FI::FB_IMAGE_INDEX_UNFILTERED_INDIR,
+            FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
+            FI::FB_IMAGE_INDEX_INDIR_LIGHT_DIR,
+        };
+        params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fsFinal );
+
         params.restirBuffers->BarrierInitial( params.cmd );
 
         VkDescriptorSet sets[] = {

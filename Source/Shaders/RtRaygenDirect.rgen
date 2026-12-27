@@ -33,6 +33,7 @@
 #define DESC_SET_LIGHT_SOURCES 6
 #define LIGHT_SAMPLE_METHOD (LIGHT_SAMPLE_METHOD_DIRECT)
 #include "RaygenCommon.h"
+#include "NrdCommon.h"
 
 void main()
 {
@@ -53,16 +54,19 @@ void main()
     vec3 diffuse, specular;
     float signedDirectHitDist;
     float unshadowedDiffLum;
+    vec3 directLightDir;
     Reservoir r = processDirectIllumination(
         seed,
         pix, 
         surf,
         signedDirectHitDist,
         unshadowedDiffLum,
+        directLightDir,
         diffuse, specular);
 
+    const vec2 octDir = nrdOctEncodeDir(directLightDir);
     imageStoreUnfilteredDirect(pix, diffuse);
     imageStoreUnfilteredSpecular(pix, specular);
-    imageStore(framebufDirectHitDist, pix, vec4(signedDirectHitDist, unshadowedDiffLum, 0.0, 0.0));
+    imageStore(framebufDirectHitDist, pix, vec4(signedDirectHitDist, unshadowedDiffLum, octDir.x, octDir.y));
     imageStoreReservoir(r, pix);
 }

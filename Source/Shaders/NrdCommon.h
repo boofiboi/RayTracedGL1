@@ -7,6 +7,122 @@
 #define NRD_MATERIAL_ID_DEFAULT 0.0
 #define NRD_MATERIAL_ID_METAL 1.0
 #define NRD_MATERIAL_ID_FIRST_PERSON 2.0
+#define NRD_REJITTER_AMPLITUDE 2.0
+#define NRD_REJITTER_VIEWZ_THRESHOLD 0.05
+
+vec2 nrdOctEncodeDir(vec3 n)
+{
+    float l1 = abs(n.x) + abs(n.y) + abs(n.z);
+    if (l1 < NRD_EPS_VAL)
+    {
+        return vec2(0.0);
+    }
+    n /= l1;
+    vec2 p = n.xy;
+    if (n.z < 0.0)
+    {
+        p = (1.0 - abs(p.yx)) * vec2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+    }
+    return p;
+}
+
+vec3 nrdOctDecodeDir(vec2 e)
+{
+    vec3 v = vec3(e.xy, 1.0 - abs(e.x) - abs(e.y));
+    if (v.z < 0.0)
+    {
+        v.xy = (1.0 - abs(v.yx)) * vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+    }
+    float len2 = dot(v, v);
+    return len2 > NRD_EPS_VAL ? v * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
+}
+
+float nrdPow5(float x)
+{
+    return pow(clamp(1.0 - x, 0.0, 1.0), 5.0);
+}
+
+float nrdDistributionTerm(float linearRoughness, float NoH)
+{
+    float m = linearRoughness * linearRoughness;
+    float m2 = m * m;
+    float t = (NoH * m2 - NoH) * NoH + 1.0;
+    float a = m / max(t, NRD_EPS_VAL);
+    return (a * a) / M_PI;
+}
+
+float nrdGeometryTerm(float linearRoughness, float NoL, float NoV)
+{
+    float m = linearRoughness * linearRoughness;
+    float m2 = m * m;
+    float a = NoV * sqrt((NoL - m2 * NoL) * NoL + m2);
+    float b = NoL * sqrt((NoV - m2 * NoV) * NoV + m2);
+    return 0.5 / max(a + b, NRD_EPS_VAL);
+}
+
+float nrdDiffuseTerm(float linearRoughness, float NoL, float NoV, float VoH)
+{
+    float f = 2.0 * VoH * VoH * linearRoughness - 0.5;
+    float FdV = f * nrdPow5(NoV) + 1.0;
+    float FdL = f * nrdPow5(NoL) + 1.0;
+    return (FdV * FdL) / M_PI;
+}
+
+vec2 nrdComputeBrdfs(vec3 Ld, vec3 Ls, vec3 N, vec3 V, float linearRoughness)
+{
+    vec2 result;
+    float NoV = abs(dot(N, V));
+    {
+        vec3 H = safeNormalize(Ld + V);
+        float NoL = clamp(dot(N, Ld), 0.0, 1.0);
+        float VoH = abs(dot(V, H));
+        result.x = nrdDiffuseTerm(linearRoughness, NoL, NoV, VoH) * NoL;
+    }
+    {
+        vec3 H = safeNormalize(Ls + V);
+        float NoL = clamp(dot(N, Ls), 0.0, 1.0);
+        float NoH = clamp(dot(N, H), 0.0, 1.0);
+        float D = nrdDistributionTerm(linearRoughness, NoH);
+        float Gmod = nrdGeometryTerm(linearRoughness, NoL, NoV);
+        result.y = D * Gmod * NoL;
+    }
+    return result;
+}
+
+vec3 nrdSgExtractDirection(vec3 c1, vec3 fallbackDir)
+{
+    float len = length(c1);
+    return len > NRD_EPS_VAL ? c1 / len : fallbackDir;
+}
+
+vec2 nrdSgReJitter(
+    vec3 diffC1, vec3 specC1,
+    vec3 V, float linearRoughness,
+    float Z, float Ze, float Zw, float Zn, float Zs,
+    vec3 N, vec3 Ne, vec3 Nw, vec3 Nn, vec3 Ns)
+{
+    vec3 Ld = nrdSgExtractDirection(diffC1, N);
+    vec3 Ls = nrdSgExtractDirection(specC1, reflect(-V, N));
+    float r = clamp(linearRoughness, 0.05, 1.0);
+    Ls = safeNormalize(mix(V, Ls, r));
+
+    vec2 brdfCenter = nrdComputeBrdfs(Ld, Ls, N, V, r);
+    vec2 brdfAverage = nrdComputeBrdfs(Ld, Ls, Ne, V, r);
+    brdfAverage += nrdComputeBrdfs(Ld, Ls, Nn, V, r);
+    brdfAverage += nrdComputeBrdfs(Ld, Ls, Nw, V, r);
+    brdfAverage += nrdComputeBrdfs(Ld, Ls, Ns, V, r);
+    brdfAverage *= 0.25;
+
+    vec2 j = (brdfCenter + NRD_EPS_VAL) / (brdfAverage + NRD_EPS_VAL);
+    j = clamp(j, vec2(1.0 / NRD_REJITTER_AMPLITUDE), vec2(NRD_REJITTER_AMPLITUDE));
+
+    float NoV = abs(dot(N, V));
+    float zThreshold = NRD_REJITTER_VIEWZ_THRESHOLD * abs(Z) / (NoV * 0.95 + 0.05);
+    vec4 w = step(abs(vec4(Ze, Zw, Zn, Zs) - Z), vec4(zThreshold));
+    bool isSymmetrical = dot(w, vec4(1.0)) > 3.5;
+
+    return isSymmetrical ? j : vec2(1.0);
+}
 
 float getNrdMaterialId(float metallic, uint instCustomIndex)
 {

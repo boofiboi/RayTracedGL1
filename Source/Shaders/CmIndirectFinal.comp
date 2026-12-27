@@ -216,18 +216,23 @@ void main()
     shade( surf, combined.selected, calcSelectedSampleWeightIndirect( combined ), diffuse, specular );
 
     float indirHitDist = 0.0;
+    vec3 indirLightDir = surf.normal;
     if( combined.M > 0 && combined.weightSum > 0.0 )
     {
-        const float d = length( combined.selected.position - surf.position );
+        const vec3 toIndir = combined.selected.position - surf.position;
+        const float d = length( toIndir );
         if( d > 0.0 && !isnan( d ) && !isinf( d ) )
         {
             indirHitDist = min( d, globalUniform.rayLength );
+            indirLightDir = toIndir / d;
         }
     }
 
     const vec3 direct = texelFetchUnfilteredSpecular( pix );
+    const float specIndirLum = max( 0.0, getLuminance( specular ) );
 
     imageStore( framebufViewDirection, pix, vec4( -surf.toViewerDir, indirHitDist ) );
+    imageStore( framebufIndirLightDir, pix, vec4( indirLightDir, specIndirLum ) );
     imageStoreUnfilteredSpecular( pix, direct + specular );
     imageStoreUnfilteredIndir( pix, diffuse );
 }

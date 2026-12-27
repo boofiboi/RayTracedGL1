@@ -462,7 +462,7 @@ ShHitInfo getHitInfoBounce(
     if (tr.normalTexture != MATERIAL_NO_TEXTURE)
     {
         // less details in normal maps for better denoising
-        const float suppressDetails = 5.0;
+        const float suppressDetails = 1.0;
 
         vec2 nrm =
     #if defined( HITINFO_INL_PRIM )

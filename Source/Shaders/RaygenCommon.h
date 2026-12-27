@@ -695,6 +695,7 @@ void traceDirectIllumination( const Surface   surf,
                               out vec3        out_specular
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
                               , out float out_unshadowedDiffLum
+                              , out vec3 out_lightDir
     #endif
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_VOLUME
                               , inout vec3 out_lightdirection
@@ -704,9 +705,13 @@ void traceDirectIllumination( const Surface   surf,
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
     out_distance = 0.0;
     out_unshadowedDiffLum = 0.0;
+    out_lightDir = surf.normal;
     #endif
 
     const LightSample light = sampleLight(lightSources[reservoir.selected], surf.position, pointRnd);
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+    out_lightDir = safeNormalize(light.position - surf.position);
+    #endif
     shade(surf, light, calcSelectedSampleWeight(reservoir), out_diffuse, out_specular);
     
     if (getLuminance(out_diffuse + out_specular) <= 0.0)
@@ -760,11 +765,12 @@ void traceDirectIllumination( const Surface   surf,
 
 
 #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
-Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface surf, out float out_distance, out float out_unshadowedDiffLum, out vec3 out_diffuse, out vec3 out_specular)
+Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface surf, out float out_distance, out float out_unshadowedDiffLum, out vec3 out_lightDir, out vec3 out_diffuse, out vec3 out_specular)
 {
     out_diffuse = out_specular = vec3(0.0);
     out_distance = 0.0;
     out_unshadowedDiffLum = 0.0;
+    out_lightDir = surf.normal;
 
     if (!isDirectIlluminationValid(0))
     {
@@ -778,7 +784,7 @@ Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface su
         return emptyReservoir();
     } 
 
-    traceDirectIllumination(surf, reservoir, pointRnd, 0, out_distance, out_diffuse, out_specular, out_unshadowedDiffLum);
+    traceDirectIllumination(surf, reservoir, pointRnd, 0, out_distance, out_diffuse, out_specular, out_unshadowedDiffLum, out_lightDir);
     return reservoir;
 }
 #endif

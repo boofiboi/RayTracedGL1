@@ -868,10 +868,15 @@ FRAMEBUFFERS = {
     "NrdViewZ"                          : (TYPE_FLOAT32,    COMPONENT_R,    0),
     "NrdOutDiffuse"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdOutSpecular"                    : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdDiffSh1"                        : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdSpecSh1"                        : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdOutDiffSh1"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "NrdOutSpecSh1"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
     "NrdDiffConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
     "NrdSpecConfidence"                 : (TYPE_UNORM8,     COMPONENT_R,    0),
     "NrdValidation"                     : (TYPE_UNORM8,     COMPONENT_RGBA, 0),
-    "DirectHitDist"                     : (TYPE_FLOAT16,    COMPONENT_RG,   0),
+    "DirectHitDist"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
+    "IndirLightDir"                     : (TYPE_FLOAT16,    COMPONENT_RGBA, 0),
 }
 
 
