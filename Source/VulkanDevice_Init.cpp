@@ -928,7 +928,7 @@ void RTGL1::VulkanDevice::CreateDevice()
         .shaderTessellationAndGeometryPointSize  = 1,
         .shaderImageGatherExtended               = 1,
         .shaderStorageImageExtendedFormats       = 1,
-        .shaderStorageImageMultisample           = 1,
+        .shaderStorageImageMultisample           = 0,
         .shaderStorageImageReadWithoutFormat     = 1,
         .shaderStorageImageWriteWithoutFormat    = 1,
         .shaderUniformBufferArrayDynamicIndexing = 1,
