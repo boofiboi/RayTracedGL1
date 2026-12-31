@@ -15,6 +15,24 @@ layout(push_constant) uniform NrdPostprocessPush_BT
     uint denoiserType;
 } push;
 
+vec3 loadDenoisedGlassReflection(const ivec2 pix, uint denoiserType)
+{
+    vec3 raw = texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
+    vec4 weight = texelFetch(framebufGlassReflWeight_Sampler, pix, 0);
+    if (weight.a < 0.5)
+    {
+        return raw;
+    }
+    vec3 irr = denoiserType == 0
+        ? nrdYCoCgToLinear(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb)
+        : max(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb, vec3(0.0)) / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+    if (any(isnan(irr)) || any(isinf(irr)))
+    {
+        irr = vec3(0.0);
+    }
+    return raw + irr * weight.rgb;
+}
+
 void main()
 {
     const ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
@@ -32,7 +50,7 @@ void main()
 
     if (isSky)
     {
-        vec3 illuminated = albedo * throughput + texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
+        vec3 illuminated = albedo * throughput + loadDenoisedGlassReflection(pix, push.denoiserType);
 
         imageStore(framebufHistogramInput, pix, vec4(max(0.0, getLuminance(illuminated))));
 
@@ -139,7 +157,7 @@ void main()
 
     illuminated *= throughput;
     illuminated *= getMaterialAmbient(albedo);
-    illuminated += texelFetch(framebufGlassReflection_Sampler, pix, 0).rgb;
+    illuminated += loadDenoisedGlassReflection(pix, push.denoiserType);
 
     imageStore(framebufHistogramInput, pix, vec4(max(0.0, getLuminance(illuminated))));
 

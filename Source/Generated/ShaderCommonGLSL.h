@@ -435,57 +435,63 @@ struct ShPortalInstance
 #define FB_IMAGE_INDEX_WATER_PARAMS 20
 #define FB_IMAGE_INDEX_THROUGHPUT 21
 #define FB_IMAGE_INDEX_GLASS_REFLECTION 22
-#define FB_IMAGE_INDEX_PRE_FINAL 23
-#define FB_IMAGE_INDEX_PRE_FINAL_PREV 24
-#define FB_IMAGE_INDEX_FINAL 25
-#define FB_IMAGE_INDEX_UPSCALED_PING 26
-#define FB_IMAGE_INDEX_UPSCALED_PONG 27
-#define FB_IMAGE_INDEX_MOTION_DLSS 28
-#define FB_IMAGE_INDEX_REACTIVITY 29
-#define FB_IMAGE_INDEX_HISTOGRAM_INPUT 30
-#define FB_IMAGE_INDEX_NORMAL_DECAL 31
-#define FB_IMAGE_INDEX_SCATTERING 32
-#define FB_IMAGE_INDEX_SCATTERING_PREV 33
-#define FB_IMAGE_INDEX_SCATTERING_HISTORY 34
-#define FB_IMAGE_INDEX_SCATTERING_HISTORY_PREV 35
-#define FB_IMAGE_INDEX_ACID_FOG_R_T 36
-#define FB_IMAGE_INDEX_ACID_FOG 37
-#define FB_IMAGE_INDEX_SCREEN_EMIS_R_T 38
-#define FB_IMAGE_INDEX_SCREEN_EMISSION 39
-#define FB_IMAGE_INDEX_BLOOM_INPUT 40
-#define FB_IMAGE_INDEX_BLOOM_MIP1 41
-#define FB_IMAGE_INDEX_BLOOM_MIP2 42
-#define FB_IMAGE_INDEX_BLOOM_MIP3 43
-#define FB_IMAGE_INDEX_BLOOM_MIP4 44
-#define FB_IMAGE_INDEX_BLOOM_MIP5 45
-#define FB_IMAGE_INDEX_BLOOM_MIP6 46
-#define FB_IMAGE_INDEX_BLOOM_MIP7 47
-#define FB_IMAGE_INDEX_BLOOM_MIP8 48
-#define FB_IMAGE_INDEX_BLOOM_RESULT 49
-#define FB_IMAGE_INDEX_WIPE_EFFECT_SOURCE 50
-#define FB_IMAGE_INDEX_RESERVOIRS 51
-#define FB_IMAGE_INDEX_RESERVOIRS_PREV 52
-#define FB_IMAGE_INDEX_RESERVOIRS_INITIAL 53
-#define FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST 54
-#define FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST 55
-#define FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS 56
-#define FB_IMAGE_INDEX_NRD_VIEW_Z 57
-#define FB_IMAGE_INDEX_NRD_OUT_DIFFUSE 58
-#define FB_IMAGE_INDEX_NRD_OUT_SPECULAR 59
-#define FB_IMAGE_INDEX_NRD_DIFF_SH1 60
-#define FB_IMAGE_INDEX_NRD_SPEC_SH1 61
-#define FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1 62
-#define FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1 63
-#define FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE 64
-#define FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE 65
-#define FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW 66
-#define FB_IMAGE_INDEX_NRD_PENUMBRA_RAW 67
-#define FB_IMAGE_INDEX_NRD_PENUMBRA 68
-#define FB_IMAGE_INDEX_NRD_OUT_SHADOW 69
-#define FB_IMAGE_INDEX_NRD_VALIDATION 70
-#define FB_IMAGE_INDEX_DIRECT_HIT_DIST 71
-#define FB_IMAGE_INDEX_DIRECT_HIT_DIST_PREV 72
-#define FB_IMAGE_INDEX_INDIR_LIGHT_DIR 73
+#define FB_IMAGE_INDEX_GLASS_REFL_RADIANCE 23
+#define FB_IMAGE_INDEX_GLASS_REFL_WEIGHT 24
+#define FB_IMAGE_INDEX_GLASS_REFL_NORMAL_ROUGHNESS 25
+#define FB_IMAGE_INDEX_GLASS_REFL_VIEW_Z 26
+#define FB_IMAGE_INDEX_GLASS_REFL_MOTION 27
+#define FB_IMAGE_INDEX_PRE_FINAL 28
+#define FB_IMAGE_INDEX_PRE_FINAL_PREV 29
+#define FB_IMAGE_INDEX_FINAL 30
+#define FB_IMAGE_INDEX_UPSCALED_PING 31
+#define FB_IMAGE_INDEX_UPSCALED_PONG 32
+#define FB_IMAGE_INDEX_MOTION_DLSS 33
+#define FB_IMAGE_INDEX_REACTIVITY 34
+#define FB_IMAGE_INDEX_HISTOGRAM_INPUT 35
+#define FB_IMAGE_INDEX_NORMAL_DECAL 36
+#define FB_IMAGE_INDEX_SCATTERING 37
+#define FB_IMAGE_INDEX_SCATTERING_PREV 38
+#define FB_IMAGE_INDEX_SCATTERING_HISTORY 39
+#define FB_IMAGE_INDEX_SCATTERING_HISTORY_PREV 40
+#define FB_IMAGE_INDEX_ACID_FOG_R_T 41
+#define FB_IMAGE_INDEX_ACID_FOG 42
+#define FB_IMAGE_INDEX_SCREEN_EMIS_R_T 43
+#define FB_IMAGE_INDEX_SCREEN_EMISSION 44
+#define FB_IMAGE_INDEX_BLOOM_INPUT 45
+#define FB_IMAGE_INDEX_BLOOM_MIP1 46
+#define FB_IMAGE_INDEX_BLOOM_MIP2 47
+#define FB_IMAGE_INDEX_BLOOM_MIP3 48
+#define FB_IMAGE_INDEX_BLOOM_MIP4 49
+#define FB_IMAGE_INDEX_BLOOM_MIP5 50
+#define FB_IMAGE_INDEX_BLOOM_MIP6 51
+#define FB_IMAGE_INDEX_BLOOM_MIP7 52
+#define FB_IMAGE_INDEX_BLOOM_MIP8 53
+#define FB_IMAGE_INDEX_BLOOM_RESULT 54
+#define FB_IMAGE_INDEX_WIPE_EFFECT_SOURCE 55
+#define FB_IMAGE_INDEX_RESERVOIRS 56
+#define FB_IMAGE_INDEX_RESERVOIRS_PREV 57
+#define FB_IMAGE_INDEX_RESERVOIRS_INITIAL 58
+#define FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST 59
+#define FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST 60
+#define FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS 61
+#define FB_IMAGE_INDEX_NRD_VIEW_Z 62
+#define FB_IMAGE_INDEX_NRD_OUT_DIFFUSE 63
+#define FB_IMAGE_INDEX_NRD_OUT_SPECULAR 64
+#define FB_IMAGE_INDEX_NRD_DIFF_SH1 65
+#define FB_IMAGE_INDEX_NRD_SPEC_SH1 66
+#define FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1 67
+#define FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1 68
+#define FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE 69
+#define FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE 70
+#define FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW 71
+#define FB_IMAGE_INDEX_NRD_PENUMBRA_RAW 72
+#define FB_IMAGE_INDEX_NRD_PENUMBRA 73
+#define FB_IMAGE_INDEX_NRD_OUT_SHADOW 74
+#define FB_IMAGE_INDEX_NRD_GLASS_REFL_OUT 75
+#define FB_IMAGE_INDEX_NRD_VALIDATION 76
+#define FB_IMAGE_INDEX_DIRECT_HIT_DIST 77
+#define FB_IMAGE_INDEX_DIRECT_HIT_DIST_PREV 78
+#define FB_IMAGE_INDEX_INDIR_LIGHT_DIR 79
 
 // framebuffers
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
@@ -513,159 +519,171 @@ layout(set = DESC_SET_FRAMEBUFFERS, binding = 19, rgba32ui) uniform uimage2D fra
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 20, rgba16f) uniform image2D framebufWaterParams;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 21, rgba16f) uniform image2D framebufThroughput;
 layout(set = DESC_SET_FRAMEBUFFERS, binding = 22, r11f_g11f_b10f) uniform image2D framebufGlassReflection;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 23, r11f_g11f_b10f) uniform image2D framebufPreFinal;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 24, r11f_g11f_b10f) uniform image2D framebufPreFinal_Prev;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 23, rgba16f) uniform image2D framebufGlassReflRadiance;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 24, rgba16f) uniform image2D framebufGlassReflWeight;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 25, rgb10_a2) uniform image2D framebufGlassReflNormalRoughness;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 26, r32f) uniform image2D framebufGlassReflViewZ;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 27, rg16f) uniform image2D framebufGlassReflMotion;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 28, r11f_g11f_b10f) uniform image2D framebufPreFinal;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 29, r11f_g11f_b10f) uniform image2D framebufPreFinal_Prev;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 25, r11f_g11f_b10f) uniform image2D framebufFinal;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 30, r11f_g11f_b10f) uniform image2D framebufFinal;
 #endif
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 26, r11f_g11f_b10f) uniform image2D framebufUpscaledPing;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 31, r11f_g11f_b10f) uniform image2D framebufUpscaledPing;
 #endif
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 27, r11f_g11f_b10f) uniform image2D framebufUpscaledPong;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 32, r11f_g11f_b10f) uniform image2D framebufUpscaledPong;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 28, rgba16f) uniform image2D framebufMotionDlss;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 33, rgba16f) uniform image2D framebufMotionDlss;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 29, r8) uniform image2D framebufReactivity;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 34, r8) uniform image2D framebufReactivity;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 30, r16f) uniform image2D framebufHistogramInput;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 35, r16f) uniform image2D framebufHistogramInput;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 31, r32ui) uniform uimage2D framebufNormalDecal;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 36, r32ui) uniform uimage2D framebufNormalDecal;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 32, rgba16f) uniform image2D framebufScattering;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 33, rgba16f) uniform image2D framebufScattering_Prev;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 34, r16f) uniform image2D framebufScatteringHistory;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 35, r16f) uniform image2D framebufScatteringHistory_Prev;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 36, r11f_g11f_b10f) uniform image2D framebufAcidFogRT;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 37, r11f_g11f_b10f) uniform image2D framebufAcidFog;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 38, r11f_g11f_b10f) uniform image2D framebufScreenEmisRT;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 37, rgba16f) uniform image2D framebufScattering;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 38, rgba16f) uniform image2D framebufScattering_Prev;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 39, r16f) uniform image2D framebufScatteringHistory;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 40, r16f) uniform image2D framebufScatteringHistory_Prev;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 41, r11f_g11f_b10f) uniform image2D framebufAcidFogRT;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 42, r11f_g11f_b10f) uniform image2D framebufAcidFog;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 43, r11f_g11f_b10f) uniform image2D framebufScreenEmisRT;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 39, r11f_g11f_b10f) uniform image2D framebufScreenEmission;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 44, r11f_g11f_b10f) uniform image2D framebufScreenEmission;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 40, r11f_g11f_b10f) uniform image2D framebufBloomInput;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 41, r11f_g11f_b10f) uniform image2D framebufBloom_Mip1;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 42, r11f_g11f_b10f) uniform image2D framebufBloom_Mip2;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 43, r11f_g11f_b10f) uniform image2D framebufBloom_Mip3;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 44, r11f_g11f_b10f) uniform image2D framebufBloom_Mip4;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 45, r11f_g11f_b10f) uniform image2D framebufBloom_Mip5;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 46, r11f_g11f_b10f) uniform image2D framebufBloom_Mip6;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 47, r11f_g11f_b10f) uniform image2D framebufBloom_Mip7;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 48, r11f_g11f_b10f) uniform image2D framebufBloom_Mip8;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 49, r11f_g11f_b10f) uniform image2D framebufBloom_Result;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 50, r11f_g11f_b10f) uniform image2D framebufWipeEffectSource;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 51, rgba32ui) uniform uimage2D framebufReservoirs;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 52, rgba32ui) uniform uimage2D framebufReservoirs_Prev;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 53, rgba32ui) uniform uimage2D framebufReservoirsInitial;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 54, rgba16f) uniform image2D framebufNrdDiffuseHitDist;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 55, rgba16f) uniform image2D framebufNrdSpecularHitDist;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 56, rgb10_a2) uniform image2D framebufNrdNormalRoughness;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 57, r32f) uniform image2D framebufNrdViewZ;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 58, rgba16f) uniform image2D framebufNrdOutDiffuse;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 59, rgba16f) uniform image2D framebufNrdOutSpecular;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 60, rgba16f) uniform image2D framebufNrdDiffSh1;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 61, rgba16f) uniform image2D framebufNrdSpecSh1;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 62, rgba16f) uniform image2D framebufNrdOutDiffSh1;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 63, rgba16f) uniform image2D framebufNrdOutSpecSh1;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 64, r8) uniform image2D framebufNrdDiffConfidence;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 65, r8) uniform image2D framebufNrdSpecConfidence;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 66, rg8) uniform image2D framebufNrdConfidenceRaw;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 67, r16f) uniform image2D framebufNrdPenumbraRaw;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 68, r16f) uniform image2D framebufNrdPenumbra;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 69, r8) uniform image2D framebufNrdOutShadow;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 70, rgba8) uniform image2D framebufNrdValidation;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 71, rgba16f) uniform image2D framebufDirectHitDist;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 72, rgba16f) uniform image2D framebufDirectHitDist_Prev;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 73, rgba16f) uniform image2D framebufIndirLightDir;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 45, r11f_g11f_b10f) uniform image2D framebufBloomInput;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 46, r11f_g11f_b10f) uniform image2D framebufBloom_Mip1;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 47, r11f_g11f_b10f) uniform image2D framebufBloom_Mip2;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 48, r11f_g11f_b10f) uniform image2D framebufBloom_Mip3;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 49, r11f_g11f_b10f) uniform image2D framebufBloom_Mip4;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 50, r11f_g11f_b10f) uniform image2D framebufBloom_Mip5;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 51, r11f_g11f_b10f) uniform image2D framebufBloom_Mip6;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 52, r11f_g11f_b10f) uniform image2D framebufBloom_Mip7;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 53, r11f_g11f_b10f) uniform image2D framebufBloom_Mip8;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 54, r11f_g11f_b10f) uniform image2D framebufBloom_Result;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 55, r11f_g11f_b10f) uniform image2D framebufWipeEffectSource;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 56, rgba32ui) uniform uimage2D framebufReservoirs;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 57, rgba32ui) uniform uimage2D framebufReservoirs_Prev;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 58, rgba32ui) uniform uimage2D framebufReservoirsInitial;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 59, rgba16f) uniform image2D framebufNrdDiffuseHitDist;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 60, rgba16f) uniform image2D framebufNrdSpecularHitDist;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 61, rgb10_a2) uniform image2D framebufNrdNormalRoughness;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 62, r32f) uniform image2D framebufNrdViewZ;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 63, rgba16f) uniform image2D framebufNrdOutDiffuse;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 64, rgba16f) uniform image2D framebufNrdOutSpecular;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 65, rgba16f) uniform image2D framebufNrdDiffSh1;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 66, rgba16f) uniform image2D framebufNrdSpecSh1;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 67, rgba16f) uniform image2D framebufNrdOutDiffSh1;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 68, rgba16f) uniform image2D framebufNrdOutSpecSh1;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 69, r8) uniform image2D framebufNrdDiffConfidence;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 70, r8) uniform image2D framebufNrdSpecConfidence;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 71, rg8) uniform image2D framebufNrdConfidenceRaw;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 72, r16f) uniform image2D framebufNrdPenumbraRaw;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 73, r16f) uniform image2D framebufNrdPenumbra;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 74, r8) uniform image2D framebufNrdOutShadow;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 75, rgba16f) uniform image2D framebufNrdGlassReflOut;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 76, rgba8) uniform image2D framebufNrdValidation;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 77, rgba16f) uniform image2D framebufDirectHitDist;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 78, rgba16f) uniform image2D framebufDirectHitDist_Prev;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 79, rgba16f) uniform image2D framebufIndirLightDir;
 
 // samplers
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 74) uniform sampler2D framebufAlbedo_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 80) uniform sampler2D framebufAlbedo_Sampler;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 75) uniform usampler2D framebufIsSky_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 76) uniform usampler2D framebufNormal_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 77) uniform usampler2D framebufNormal_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 78) uniform sampler2D framebufMetallicRoughness_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 79) uniform sampler2D framebufMetallicRoughness_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 80) uniform sampler2D framebufDepthWorld_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 81) uniform sampler2D framebufDepthWorld_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 82) uniform sampler2D framebufDepthGrad_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 83) uniform sampler2D framebufDepthNdc_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 84) uniform sampler2D framebufMotion_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 85) uniform usampler2D framebufUnfilteredDirect_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 86) uniform usampler2D framebufUnfilteredSpecular_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 87) uniform usampler2D framebufUnfilteredIndir_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 88) uniform sampler2D framebufSurfacePosition_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 89) uniform sampler2D framebufSurfacePosition_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 90) uniform sampler2D framebufVisibilityBuffer_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 91) uniform sampler2D framebufVisibilityBuffer_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 92) uniform sampler2D framebufViewDirection_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 93) uniform usampler2D framebufPrimaryToReflRefr_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 94) uniform sampler2D framebufWaterParams_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 95) uniform sampler2D framebufThroughput_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 96) uniform sampler2D framebufGlassReflection_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 97) uniform sampler2D framebufPreFinal_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 98) uniform sampler2D framebufPreFinal_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 81) uniform usampler2D framebufIsSky_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 82) uniform usampler2D framebufNormal_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 83) uniform usampler2D framebufNormal_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 84) uniform sampler2D framebufMetallicRoughness_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 85) uniform sampler2D framebufMetallicRoughness_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 86) uniform sampler2D framebufDepthWorld_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 87) uniform sampler2D framebufDepthWorld_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 88) uniform sampler2D framebufDepthGrad_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 89) uniform sampler2D framebufDepthNdc_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 90) uniform sampler2D framebufMotion_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 91) uniform usampler2D framebufUnfilteredDirect_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 92) uniform usampler2D framebufUnfilteredSpecular_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 93) uniform usampler2D framebufUnfilteredIndir_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 94) uniform sampler2D framebufSurfacePosition_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 95) uniform sampler2D framebufSurfacePosition_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 96) uniform sampler2D framebufVisibilityBuffer_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 97) uniform sampler2D framebufVisibilityBuffer_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 98) uniform sampler2D framebufViewDirection_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 99) uniform usampler2D framebufPrimaryToReflRefr_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 100) uniform sampler2D framebufWaterParams_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 101) uniform sampler2D framebufThroughput_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 102) uniform sampler2D framebufGlassReflection_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 103) uniform sampler2D framebufGlassReflRadiance_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 104) uniform sampler2D framebufGlassReflWeight_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 105) uniform sampler2D framebufGlassReflNormalRoughness_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 106) uniform sampler2D framebufGlassReflViewZ_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 107) uniform sampler2D framebufGlassReflMotion_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 108) uniform sampler2D framebufPreFinal_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 109) uniform sampler2D framebufPreFinal_Prev_Sampler;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 99) uniform sampler2D framebufFinal_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 110) uniform sampler2D framebufFinal_Sampler;
 #endif
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 100) uniform sampler2D framebufUpscaledPing_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 111) uniform sampler2D framebufUpscaledPing_Sampler;
 #endif
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 101) uniform sampler2D framebufUpscaledPong_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 112) uniform sampler2D framebufUpscaledPong_Sampler;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 102) uniform sampler2D framebufMotionDlss_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 113) uniform sampler2D framebufMotionDlss_Sampler;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 103) uniform sampler2D framebufReactivity_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 114) uniform sampler2D framebufReactivity_Sampler;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 104) uniform sampler2D framebufHistogramInput_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 115) uniform sampler2D framebufHistogramInput_Sampler;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 105) uniform usampler2D framebufNormalDecal_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 116) uniform usampler2D framebufNormalDecal_Sampler;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 106) uniform sampler2D framebufScattering_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 107) uniform sampler2D framebufScattering_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 108) uniform sampler2D framebufScatteringHistory_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 109) uniform sampler2D framebufScatteringHistory_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 110) uniform sampler2D framebufAcidFogRT_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 111) uniform sampler2D framebufAcidFog_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 112) uniform sampler2D framebufScreenEmisRT_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 117) uniform sampler2D framebufScattering_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 118) uniform sampler2D framebufScattering_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 119) uniform sampler2D framebufScatteringHistory_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 120) uniform sampler2D framebufScatteringHistory_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 121) uniform sampler2D framebufAcidFogRT_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 122) uniform sampler2D framebufAcidFog_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 123) uniform sampler2D framebufScreenEmisRT_Sampler;
 #ifndef FRAMEBUF_IGNORE_ATTACHMENTS
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 113) uniform sampler2D framebufScreenEmission_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 124) uniform sampler2D framebufScreenEmission_Sampler;
 #endif
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 114) uniform sampler2D framebufBloomInput_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 115) uniform sampler2D framebufBloom_Mip1_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 116) uniform sampler2D framebufBloom_Mip2_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 117) uniform sampler2D framebufBloom_Mip3_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 118) uniform sampler2D framebufBloom_Mip4_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 119) uniform sampler2D framebufBloom_Mip5_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 120) uniform sampler2D framebufBloom_Mip6_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 121) uniform sampler2D framebufBloom_Mip7_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 122) uniform sampler2D framebufBloom_Mip8_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 123) uniform sampler2D framebufBloom_Result_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 124) uniform sampler2D framebufWipeEffectSource_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 125) uniform usampler2D framebufReservoirs_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 126) uniform usampler2D framebufReservoirs_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 127) uniform usampler2D framebufReservoirsInitial_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 128) uniform sampler2D framebufNrdDiffuseHitDist_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 129) uniform sampler2D framebufNrdSpecularHitDist_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 130) uniform sampler2D framebufNrdNormalRoughness_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 131) uniform sampler2D framebufNrdViewZ_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 132) uniform sampler2D framebufNrdOutDiffuse_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 133) uniform sampler2D framebufNrdOutSpecular_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 134) uniform sampler2D framebufNrdDiffSh1_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 135) uniform sampler2D framebufNrdSpecSh1_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 136) uniform sampler2D framebufNrdOutDiffSh1_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 137) uniform sampler2D framebufNrdOutSpecSh1_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 138) uniform sampler2D framebufNrdDiffConfidence_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 139) uniform sampler2D framebufNrdSpecConfidence_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 140) uniform sampler2D framebufNrdConfidenceRaw_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 141) uniform sampler2D framebufNrdPenumbraRaw_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 142) uniform sampler2D framebufNrdPenumbra_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 143) uniform sampler2D framebufNrdOutShadow_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 144) uniform sampler2D framebufNrdValidation_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 145) uniform sampler2D framebufDirectHitDist_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 146) uniform sampler2D framebufDirectHitDist_Prev_Sampler;
-layout(set = DESC_SET_FRAMEBUFFERS, binding = 147) uniform sampler2D framebufIndirLightDir_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 125) uniform sampler2D framebufBloomInput_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 126) uniform sampler2D framebufBloom_Mip1_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 127) uniform sampler2D framebufBloom_Mip2_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 128) uniform sampler2D framebufBloom_Mip3_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 129) uniform sampler2D framebufBloom_Mip4_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 130) uniform sampler2D framebufBloom_Mip5_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 131) uniform sampler2D framebufBloom_Mip6_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 132) uniform sampler2D framebufBloom_Mip7_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 133) uniform sampler2D framebufBloom_Mip8_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 134) uniform sampler2D framebufBloom_Result_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 135) uniform sampler2D framebufWipeEffectSource_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 136) uniform usampler2D framebufReservoirs_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 137) uniform usampler2D framebufReservoirs_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 138) uniform usampler2D framebufReservoirsInitial_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 139) uniform sampler2D framebufNrdDiffuseHitDist_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 140) uniform sampler2D framebufNrdSpecularHitDist_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 141) uniform sampler2D framebufNrdNormalRoughness_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 142) uniform sampler2D framebufNrdViewZ_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 143) uniform sampler2D framebufNrdOutDiffuse_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 144) uniform sampler2D framebufNrdOutSpecular_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 145) uniform sampler2D framebufNrdDiffSh1_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 146) uniform sampler2D framebufNrdSpecSh1_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 147) uniform sampler2D framebufNrdOutDiffSh1_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 148) uniform sampler2D framebufNrdOutSpecSh1_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 149) uniform sampler2D framebufNrdDiffConfidence_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 150) uniform sampler2D framebufNrdSpecConfidence_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 151) uniform sampler2D framebufNrdConfidenceRaw_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 152) uniform sampler2D framebufNrdPenumbraRaw_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 153) uniform sampler2D framebufNrdPenumbra_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 154) uniform sampler2D framebufNrdOutShadow_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 155) uniform sampler2D framebufNrdGlassReflOut_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 156) uniform sampler2D framebufNrdValidation_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 157) uniform sampler2D framebufDirectHitDist_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 158) uniform sampler2D framebufDirectHitDist_Prev_Sampler;
+layout(set = DESC_SET_FRAMEBUFFERS, binding = 159) uniform sampler2D framebufIndirLightDir_Sampler;
 
 // pack/unpack formats
 void imageStoreUnfilteredDirect(const ivec2 pix, const vec3 unpacked) { imageStore(framebufUnfilteredDirect, pix, uvec4(encodeE5B9G9R9(unpacked))); }

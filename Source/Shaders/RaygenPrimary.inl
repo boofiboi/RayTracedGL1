@@ -151,6 +151,7 @@ void storeSky(
     imageStore(framebufMotionDlss,          getRegularPixFromCheckerboardPix(pix), vec4(getMotionVectorForUpscaler(m), 0.0, 0.0));
     imageStore(framebufThroughput,          pix, vec4(throughput, 0.0));
     imageStore(framebufGlassReflection,     getRegularPixFromCheckerboardPix(pix), vec4(0.0));
+    imageStore(framebufGlassReflWeight,     getRegularPixFromCheckerboardPix(pix), vec4(0.0));
     imageStore(framebufReactivity,          getRegularPixFromCheckerboardPix(pix), vec4(0.0));
 #else
     imageStore(framebufThroughput,          pix, vec4(throughput, wasSplit ? 1.0 : -1.0));
@@ -403,6 +404,7 @@ void main()
     imageStore(framebufPrimaryToReflRefr,   pix, uvec4(h.geometryInstanceFlags, primaryPayload.instIdAndIndex, h.portalIndex, 0));
     imageStore(framebufWaterParams,         getRegularPixFromCheckerboardPix(pix), vec4(cameraWaterColor, cameraWaterDensity));
     imageStore(framebufGlassReflection,     getRegularPixFromCheckerboardPix(pix), vec4(0.0));
+    imageStore(framebufGlassReflWeight,     getRegularPixFromCheckerboardPix(pix), vec4(0.0));
 
     // save info for rasterization and upscalers (FSR/DLSS), but only about primary surface,
     // as reflections/refraction only may be losely represented via rasterization
@@ -500,6 +502,13 @@ void main()
     uint currentRayMedia = globalUniform.cameraMediaType;
     bool hitInfoWasOverwritten = false;
     vec3 glassReflection = vec3(0.0);
+    bool hasGlassRefl = false;
+    vec3 glassReflRadiance = vec3(0.0);
+    vec3 glassReflWeight = vec3(0.0);
+    vec3 glassReflNormal = vec3(0.0, 0.0, 1.0);
+    float glassReflViewZ = globalUniform.rayLength * 2.0;
+    vec2 glassReflMotion = vec2(0.0);
+    float glassReflHitDist = 0.0;
 
 
     propagateRayCone(rayCone, firstHitDepthLinear);
@@ -607,51 +616,84 @@ void main()
                         reflMotion, reflMotionDepth, reflMotionViewZ,
                         reflEmis
                     );
-                    vec3 reflRadiance = vec3(0.0);
-                    bool usedPrevFrame = false;
-                    if (globalUniform.frameId > 1)
+                    const vec3 reflTrans = getMediaTransmittance(currentRayMedia, reflRayLen, currentWaterColor, currentWaterDensity);
+                    const vec3 reflFactor = throughput * F * reflTrans;
+                    fogAccum += throughput * F * getWaterVolumetricFog(currentRayMedia, currentWaterColor, reflTrans);
+                    screenEmission += reflFactor * reflEmis;
+
+                    const bool isInternalRefractiveHit =
+                        currentRayMedia == MEDIA_TYPE_GLASS &&
+                        isRefractFromFlags(reflHit.geometryInstanceFlags, reflHit.roughness);
+
+                    if (!isInternalRefractiveHit)
                     {
-                        const vec4 prevViewPos = globalUniform.viewPrev * vec4(reflHit.hitPosition, 1.0);
-                        const vec4 prevClipPos = globalUniform.projectionPrev * prevViewPos;
-                        if (prevClipPos.w > 1e-4)
+                        if (!hasGlassRefl)
                         {
-                            const vec2 prevUv = (prevClipPos.xy / prevClipPos.w) * 0.5 + 0.5;
-                            if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
+                            const Surface reflSurf = hitInfoToSurface_Indirect(reflHit, reflDir);
+                            const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
+                            vec3 reflVirtualNormal = transpose(reflMirror) * reflHit.normal;
+                            if (dot(reflVirtualNormal, reflVirtualNormal) < 1e-4)
                             {
-                                const ivec2 prevRegPix = clamp(
-                                    ivec2(prevUv * vec2(globalUniform.renderWidth, globalUniform.renderHeight)),
-                                    ivec2(0),
-                                    ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1));
-                                const ivec2 prevCbp = getCheckerboardPix(prevRegPix);
-                                const float prevDepth = texelFetch(framebufDepthWorld_Prev_Sampler, prevCbp, 0).r;
-                                const float expectedDepth = length(prevViewPos.xyz);
-                                const vec3 prevNormal = texelFetchNormal_Prev(prevCbp);
-                                if (prevDepth > 0.0 &&
-                                    prevDepth < MAX_RAY_LENGTH * 0.95 &&
-                                    abs(prevDepth - expectedDepth) / max(expectedDepth, 1.0) < 0.1 &&
-                                    dot(reflHit.normal, prevNormal) > 0.65)
+                                reflVirtualNormal = vec3(0.0, 0.0, 1.0);
+                            }
+                            else
+                            {
+                                reflVirtualNormal = normalize(reflVirtualNormal);
+                            }
+                            hasGlassRefl = true;
+                            glassReflRadiance = reflDirect;
+                            glassReflWeight = reflFactor * reflHit.albedo;
+                            glassReflNormal = reflVirtualNormal;
+                            glassReflViewZ = max(abs((globalUniform.view * vec4(reflVirtualPos, 1.0)).z), 0.01);
+                            glassReflMotion = getMotionVectorForUpscaler(reflMotion);
+                            glassReflHitDist = clamp(reflRayLen, 0.01, globalUniform.rayLength);
+                        }
+                        else
+                        {
+                            vec3 reflRadiance = vec3(0.0);
+                            bool usedPrevFrame = false;
+                            if (globalUniform.frameId > 1)
+                            {
+                                const vec4 prevViewPos = globalUniform.viewPrev * vec4(reflHit.hitPosition, 1.0);
+                                const vec4 prevClipPos = globalUniform.projectionPrev * prevViewPos;
+                                if (prevClipPos.w > 1e-4)
                                 {
-                                    vec3 prevColor = texelFetch(framebufPreFinal_Prev_Sampler, prevRegPix, 0).rgb;
-                                    if (!any(isnan(prevColor)) && !any(isinf(prevColor)) &&
-                                        all(greaterThanEqual(prevColor, vec3(0.0))))
+                                    const vec2 prevUv = (prevClipPos.xy / prevClipPos.w) * 0.5 + 0.5;
+                                    if (all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0))))
                                     {
-                                        reflRadiance = prevColor;
-                                        usedPrevFrame = true;
+                                        const ivec2 prevRegPix = clamp(
+                                            ivec2(prevUv * vec2(globalUniform.renderWidth, globalUniform.renderHeight)),
+                                            ivec2(0),
+                                            ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1));
+                                        const ivec2 prevCbp = getCheckerboardPix(prevRegPix);
+                                        const float prevDepth = texelFetch(framebufDepthWorld_Prev_Sampler, prevCbp, 0).r;
+                                        const float expectedDepth = length(prevViewPos.xyz);
+                                        const vec3 prevNormal = texelFetchNormal_Prev(prevCbp);
+                                        if (prevDepth > 0.0 &&
+                                            prevDepth < MAX_RAY_LENGTH * 0.95 &&
+                                            abs(prevDepth - expectedDepth) / max(expectedDepth, 1.0) < 0.1 &&
+                                            dot(reflHit.normal, prevNormal) > 0.65)
+                                        {
+                                            vec3 prevColor = texelFetch(framebufPreFinal_Prev_Sampler, prevRegPix, 0).rgb;
+                                            if (!any(isnan(prevColor)) && !any(isinf(prevColor)) &&
+                                                all(greaterThanEqual(prevColor, vec3(0.0))))
+                                            {
+                                                reflRadiance = prevColor;
+                                                usedPrevFrame = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            if (!usedPrevFrame)
+                            {
+                                const Surface reflSurf = hitInfoToSurface_Indirect(reflHit, reflDir);
+                                const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
+                                reflRadiance = reflDirect * reflHit.albedo;
+                            }
+                            glassReflection += reflFactor * reflRadiance;
                         }
                     }
-                    if (!usedPrevFrame)
-                    {
-                        const Surface reflSurf = hitInfoToSurface_Indirect(reflHit, reflDir);
-                        const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
-                        reflRadiance = reflDirect * reflHit.albedo;
-                    }
-                    const vec3 reflTrans = getMediaTransmittance(currentRayMedia, reflRayLen, currentWaterColor, currentWaterDensity);
-                    fogAccum += throughput * F * getWaterVolumetricFog(currentRayMedia, currentWaterColor, reflTrans);
-                    glassReflection += throughput * F * reflTrans * reflRadiance;
-                    screenEmission += throughput * F * reflTrans * reflEmis;
                 }
             }
 
@@ -752,7 +794,16 @@ void main()
 
             storeSky(pix, rayDir, true, throughput, fogAccum, wasSplit, isFirstPerson);
             imageStore(framebufScreenEmisRT, getRegularPixFromCheckerboardPix(pix), vec4(screenEmission, 0.0));
-            imageStore(framebufGlassReflection, getRegularPixFromCheckerboardPix(pix), vec4(glassReflection, 0.0));
+            const ivec2 glassRegPix = getRegularPixFromCheckerboardPix(pix);
+            imageStore(framebufGlassReflection, glassRegPix, vec4(glassReflection, 0.0));
+            if (hasGlassRefl)
+            {
+                imageStore(framebufGlassReflRadiance, glassRegPix, vec4(glassReflRadiance, glassReflHitDist));
+                imageStore(framebufGlassReflWeight, glassRegPix, vec4(glassReflWeight, 1.0));
+                imageStore(framebufGlassReflNormalRoughness, glassRegPix, packNrdNormalRoughness(glassReflNormal, 1.0, NRD_MATERIAL_ID_DEFAULT));
+                imageStore(framebufGlassReflViewZ, glassRegPix, vec4(glassReflViewZ, 0.0, 0.0, 0.0));
+                imageStore(framebufGlassReflMotion, glassRegPix, vec4(glassReflMotion, 0.0, 0.0));
+            }
             return;  
         }
 
@@ -818,7 +869,16 @@ void main()
     imageStore(framebufVisibilityBuffer,    pix, packVisibilityBuffer(currentPayload));
     imageStore(framebufViewDirection,       pix, vec4(rayDir, 0.0));
     imageStore(framebufThroughput,          pix, vec4(throughput, wasSplit ? 1.0 : -1.0));
-    imageStore(framebufGlassReflection,     getRegularPixFromCheckerboardPix(pix), vec4(glassReflection, 0.0));
-    imageStore(framebufReactivity,          getRegularPixFromCheckerboardPix(pix), vec4(UPSCALER_REACTIVITY_REFLREFR));
+    const ivec2 glassRegPix = getRegularPixFromCheckerboardPix(pix);
+    imageStore(framebufGlassReflection,     glassRegPix, vec4(glassReflection, 0.0));
+    if (hasGlassRefl)
+    {
+        imageStore(framebufGlassReflRadiance, glassRegPix, vec4(glassReflRadiance, glassReflHitDist));
+        imageStore(framebufGlassReflWeight, glassRegPix, vec4(glassReflWeight, 1.0));
+        imageStore(framebufGlassReflNormalRoughness, glassRegPix, packNrdNormalRoughness(glassReflNormal, 1.0, NRD_MATERIAL_ID_DEFAULT));
+        imageStore(framebufGlassReflViewZ, glassRegPix, vec4(glassReflViewZ, 0.0, 0.0, 0.0));
+        imageStore(framebufGlassReflMotion, glassRegPix, vec4(glassReflMotion, 0.0, 0.0));
+    }
+    imageStore(framebufReactivity,          glassRegPix, vec4(UPSCALER_REACTIVITY_REFLREFR));
 }
 #endif

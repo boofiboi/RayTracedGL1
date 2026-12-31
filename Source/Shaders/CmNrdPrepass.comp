@@ -14,6 +14,41 @@ layout(push_constant) uniform NrdPrepassPush_BT
     uint denoiserType;
 } push;
 
+void prepareGlassReflNrd(const ivec2 pix, uint denoiserType)
+{
+    const float glassActive = texelFetch(framebufGlassReflWeight_Sampler, pix, 0).a;
+    if (glassActive < 0.5)
+    {
+        imageStore(framebufGlassReflRadiance, pix, vec4(0.0));
+        imageStore(framebufGlassReflNormalRoughness, pix, packNrdNormalRoughness(vec3(0.0, 0.0, 1.0), 1.0, NRD_MATERIAL_ID_DEFAULT));
+        imageStore(framebufGlassReflViewZ, pix, vec4(globalUniform.rayLength * 2.0, 0.0, 0.0, 0.0));
+        imageStore(framebufGlassReflMotion, pix, vec4(0.0));
+        return;
+    }
+
+    vec4 raw = imageLoad(framebufGlassReflRadiance, pix);
+    vec3 radiance = max(raw.rgb, vec3(0.0));
+    float hitDist = clamp(raw.a, 0.01, globalUniform.rayLength);
+    if (any(isnan(radiance)) || any(isinf(radiance)))
+    {
+        radiance = vec3(0.0);
+    }
+
+    if (denoiserType == 0)
+    {
+        radiance = clamp(radiance, vec3(0.0), vec3(NRD_FP16_MAX_VAL));
+        const float viewZ = max(texelFetch(framebufGlassReflViewZ_Sampler, pix, 0).r, 0.01);
+        const float normHitDist = nrdGetReblurNormHitDist(hitDist, viewZ, globalUniform.nrdHitDistParams.xyz, 1.0);
+        imageStore(framebufGlassReflRadiance, pix, vec4(nrdLinearToYCoCg(radiance), normHitDist));
+    }
+    else
+    {
+        const float relaxScale = getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+        radiance = clamp(radiance * relaxScale, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
+        imageStore(framebufGlassReflRadiance, pix, vec4(radiance, clamp(hitDist, 0.0, NRD_FP16_MAX_VAL)));
+    }
+}
+
 void main()
 {
     const ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
@@ -40,6 +75,8 @@ void main()
         imageStore(framebufNrdDiffConfidence, pix, vec4(minConf.x, 0.0, 0.0, 0.0));
         imageStore(framebufNrdSpecConfidence, pix, vec4(minConf.y, 0.0, 0.0, 0.0));
     }
+
+    prepareGlassReflNrd(pix, push.denoiserType);
 
     bool isSky = isSkyPix(cbp);
     if (isSky)

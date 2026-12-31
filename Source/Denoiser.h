@@ -103,6 +103,8 @@ private:
     nrd::Integration nrdIntegration;
     nrd::ReblurSettings reblurSettings;
     nrd::RelaxSettings relaxSettings;
+    nrd::ReblurSettings glassReflReblurSettings;
+    nrd::RelaxSettings glassReflRelaxSettings;
     nrd::SigmaSettings sigmaSettings;
     bool nrdInitialized;
     bool needsClearAndRestart;
