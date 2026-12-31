@@ -103,8 +103,10 @@ private:
     nrd::Integration nrdIntegration;
     nrd::ReblurSettings reblurSettings;
     nrd::RelaxSettings relaxSettings;
+    nrd::SigmaSettings sigmaSettings;
     bool nrdInitialized;
     bool needsClearAndRestart;
+    bool prevHasSun;
 #endif
 };
 

@@ -52,6 +52,7 @@ public:
     uint32_t GetLightCount() const;
     uint32_t GetLightCountPrev() const;
     uint32_t DoesDirectionalLightExist() const;
+    void GetDirectionalLightDirection( float outDir[ 3 ] ) const;
 
     uint32_t GetLightIndexForShaders( uint32_t frameIndex, uint64_t* pLightUniqueId ) const;
 
@@ -115,6 +116,7 @@ private:
 
     std::vector< float > lightstyles;
     float                dirLightIntensityMult = 1.0f;
+    float                dirLightDir[ 3 ]      = { 0.0f, -1.0f, 0.0f };
 };
 
 }

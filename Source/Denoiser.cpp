@@ -38,8 +38,10 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
 #ifdef RG_USE_NVIDIA_NRD
     , reblurSettings{}
     , relaxSettings{}
+    , sigmaSettings{}
     , nrdInitialized( false )
     , needsClearAndRestart( true )
+    , prevHasSun( false )
 #endif
 {
 #ifdef RG_USE_NVIDIA_NRD
@@ -94,6 +96,9 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     relaxSettings.minMaterialForDiffuse = 0.0f;
     relaxSettings.minMaterialForSpecular = 1.0f;
     relaxSettings.enableAntiFirefly = true;
+
+    sigmaSettings.planeDistanceSensitivity = 0.02f;
+    sigmaSettings.maxStabilizedFrameNum = 5;
 #endif
 
     VkDescriptorSetLayout setLayouts[] = {
@@ -230,6 +235,7 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
         { 0,
           currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR_SH
                                                      : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR_SH },
+        { 1, nrd::Denoiser::SIGMA_SHADOW },
     };
 
     nrd::InstanceCreationDesc instanceDesc = {};
@@ -290,6 +296,7 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
         nrdInitialized = true;
         initializedMethod = currentMethod;
         needsClearAndRestart = true;
+        prevHasSun = false;
     }
     else
     {
@@ -350,6 +357,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW,
             FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE,
             FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE,
+            FI::FB_IMAGE_INDEX_NRD_PENUMBRA_RAW,
+            FI::FB_IMAGE_INDEX_NRD_PENUMBRA,
         };
         framebuffers->BarrierMultiple( cmd, frameIndex, inBarriers );
 
@@ -402,6 +411,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR,
             FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1,
+            FI::FB_IMAGE_INDEX_NRD_PENUMBRA,
+            FI::FB_IMAGE_INDEX_NRD_OUT_SHADOW,
             FI::FB_IMAGE_INDEX_NRD_VALIDATION,
         };
         framebuffers->BarrierMultiple( cmd, frameIndex, nrdInBarriers );
@@ -457,6 +468,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
 
         nrdIntegration.SetCommonSettings( commonSettings );
 
+        const bool hasSun = uniform->GetData()->directionalLightExists != 0;
+
         if( currentMethod == NrdDenoiserMethod::Reblur )
         {
             nrdIntegration.SetDenoiserSettings( 0, &reblurSettings );
@@ -464,6 +477,17 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         else
         {
             nrdIntegration.SetDenoiserSettings( 0, &relaxSettings );
+        }
+
+        if( hasSun )
+        {
+            float sunDir[ 3 ];
+            lightManager.GetDirectionalLightDirection( sunDir );
+            sigmaSettings.lightDirection[ 0 ] = -sunDir[ 0 ];
+            sigmaSettings.lightDirection[ 1 ] = -sunDir[ 1 ];
+            sigmaSettings.lightDirection[ 2 ] = -sunDir[ 2 ];
+            sigmaSettings.maxStabilizedFrameNum = prevHasSun ? 5 : 0;
+            nrdIntegration.SetDenoiserSettings( 1, &sigmaSettings );
         }
 
         nrd::ResourceSnapshot snapshot = {};
@@ -495,6 +519,11 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         setupResource( nrd::ResourceType::OUT_DIFF_SH1, FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1 );
         setupResource( nrd::ResourceType::OUT_SPEC_SH0, FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR );
         setupResource( nrd::ResourceType::OUT_SPEC_SH1, FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1 );
+        if( hasSun )
+        {
+            setupResource( nrd::ResourceType::IN_PENUMBRA, FI::FB_IMAGE_INDEX_NRD_PENUMBRA );
+            setupResource( nrd::ResourceType::OUT_SHADOW_TRANSLUCENCY, FI::FB_IMAGE_INDEX_NRD_OUT_SHADOW );
+        }
         if( enableValidation )
         {
             setupResource( nrd::ResourceType::OUT_VALIDATION, FI::FB_IMAGE_INDEX_NRD_VALIDATION );
@@ -507,8 +536,9 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             .queueType = nri::QueueType::GRAPHICS,
         };
 
-        nrd::Identifier denoiserId = 0;
-        nrdIntegration.DenoiseVK( &denoiserId, 1, cbDesc, snapshot );
+        const nrd::Identifier denoiserIds[] = { 0, 1 };
+        nrdIntegration.DenoiseVK( denoiserIds, hasSun ? 2 : 1, cbDesc, snapshot );
+        prevHasSun = hasSun;
     }
 
     {
@@ -519,6 +549,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR,
             FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1,
+            FI::FB_IMAGE_INDEX_NRD_OUT_SHADOW,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
             FI::FB_IMAGE_INDEX_ALBEDO,
             FI::FB_IMAGE_INDEX_NORMAL,

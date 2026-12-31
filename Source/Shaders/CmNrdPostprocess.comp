@@ -2,8 +2,10 @@
 
 #define DESC_SET_FRAMEBUFFERS 0
 #define DESC_SET_GLOBAL_UNIFORM 1
+#define DESC_SET_LIGHT_SOURCES 2
 #include "ShaderCommonGLSLFunc.h"
 #include "BRDF.h"
+#include "Light.h"
 #include "NrdCommon.h"
 
 layout(local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X, local_size_y = COMPUTE_COMPOSE_GROUP_SIZE_Y, local_size_z = 1) in;
@@ -104,13 +106,31 @@ void main()
 
     vec3 illuminated = diffuse * diffFactor + spec * specFactor;
 
+    vec3 sunDiff = vec3(0.0);
+    vec3 sunSpec = vec3(0.0);
+    if (globalUniform.directionalLightExists != 0)
+    {
+        const float rawShadow = texelFetch(framebufNrdOutShadow_Sampler, pix, 0).r;
+        const float sunShadow = rawShadow * rawShadow;
+        const DirectionalLight sun = decodeAsDirectionalLight(lightSources[LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET]);
+        const vec3 sunL = safeNormalize(-sun.direction);
+        const float sunNoL = max(dot(normal, sunL), 0.0);
+        if (sunNoL > 0.0 && sunShadow > 0.0)
+        {
+            const vec3 specColor = getSpecularColor(albedo, metallic);
+            sunDiff = sunNoL * sun.color * evalBRDFLambertian(1.0) * ro_d * sunShadow;
+            sunSpec = sunNoL * sun.color * evalBRDFSmithGGX(normal, V, sunL, alphaRoughness, specColor) * sunShadow;
+            illuminated += sunDiff + sunSpec;
+        }
+    }
+
     if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_DIRECT_DIFFUSE) != 0)
     {
-        illuminated = diffuse * diffFactor;
+        illuminated = diffuse * diffFactor + sunDiff;
     }
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_SPECULAR) != 0)
     {
-        illuminated = spec * specFactor;
+        illuminated = spec * specFactor + sunSpec;
     }
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_INDIRECT_DIFFUSE) != 0)
     {

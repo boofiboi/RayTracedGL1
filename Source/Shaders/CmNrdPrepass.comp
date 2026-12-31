@@ -50,6 +50,10 @@ void main()
         imageStore(framebufNrdSpecSh1, pix, vec4(0.0));
         imageStore(framebufNrdNormalRoughness, pix, packNrdNormalRoughness(vec3(0.0, 0.0, 1.0), 1.0, NRD_MATERIAL_ID_DEFAULT));
         imageStore(framebufNrdViewZ, pix, vec4(globalUniform.rayLength * 2.0, 0.0, 0.0, 0.0));
+        if (globalUniform.directionalLightExists != 0)
+        {
+            imageStore(framebufNrdPenumbra, pix, vec4(0.0));
+        }
         return;
     }
 
@@ -172,6 +176,12 @@ void main()
     imageStore(framebufNrdSpecularHitDist, pix, outSpecHitDist);
     imageStore(framebufNrdDiffSh1, pix, outDiffSh1);
     imageStore(framebufNrdSpecSh1, pix, outSpecSh1);
+
+    if (globalUniform.directionalLightExists != 0)
+    {
+        const float penumbra = texelFetch(framebufNrdPenumbraRaw_Sampler, cbp, 0).r;
+        imageStore(framebufNrdPenumbra, pix, vec4(penumbra, 0.0, 0.0, 0.0));
+    }
 
     const bool isPsr = !wasOnlyPrimary(texelFetch(framebufThroughput_Sampler, cbp, 0).a);
     if (!isPsr)

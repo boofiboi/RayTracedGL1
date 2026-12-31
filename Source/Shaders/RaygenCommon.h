@@ -497,6 +497,7 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
 
 
     Reservoir dirLightReservoir = emptyReservoir();
+    #if LIGHT_SAMPLE_METHOD != LIGHT_SAMPLE_METHOD_INITIAL
     if (globalUniform.directionalLightExists != 0)
     {
         uint xi = LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET;
@@ -508,6 +509,7 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
         float rndRis = rnd16(seed, salt++);
         updateReservoir(dirLightReservoir, xi, targetPdf_xi, oneOverSourcePdf_xi, rndRis);
     }
+    #endif
     normalizeReservoir(dirLightReservoir, 1);
 
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_INITIAL

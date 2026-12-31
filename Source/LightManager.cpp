@@ -328,6 +328,9 @@ void RTGL1::LightManager::Reset()
 
     regLightCount_Prev = regLightCount = 0;
     dirLightCount_Prev = dirLightCount = 0;
+    dirLightDir[ 0 ]                   = 0.0f;
+    dirLightDir[ 1 ]                   = -1.0f;
+    dirLightDir[ 2 ]                   = 0.0f;
 }
 
 RTGL1::LightArrayIndex RTGL1::LightManager::GetIndex( const ShLightEncoded& encodedLight ) const
@@ -505,9 +508,21 @@ void RTGL1::LightManager::Add( uint32_t frameIndex, const RgDirectionalLightUplo
         return;
     }
 
+    ShLightEncoded encoded = EncodeAsDirectionalLight( info, mult );
+    dirLightDir[ 0 ]       = encoded.data_0[ 0 ];
+    dirLightDir[ 1 ]       = encoded.data_0[ 1 ];
+    dirLightDir[ 2 ]       = encoded.data_0[ 2 ];
+
     AddInternal( frameIndex,
                  info.uniqueID,
-                 EncodeAsDirectionalLight( info, mult ) );
+                 encoded );
+}
+
+void RTGL1::LightManager::GetDirectionalLightDirection( float outDir[ 3 ] ) const
+{
+    outDir[ 0 ] = dirLightDir[ 0 ];
+    outDir[ 1 ] = dirLightDir[ 1 ];
+    outDir[ 2 ] = dirLightDir[ 2 ];
 }
 
 namespace

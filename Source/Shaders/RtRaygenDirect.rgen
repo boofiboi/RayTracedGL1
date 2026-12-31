@@ -146,6 +146,10 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
         for (uint i = 0; i < countCur; i++)
         {
             const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
+            if (curIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
+            {
+                continue;
+            }
             const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
 
             float dCur = 0.0;
@@ -215,6 +219,10 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
         for (uint i = 0; i < countPrev; i++)
         {
             const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
+            if (prevIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
+            {
+                continue;
+            }
             if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
             {
                 float dPrev = 0.0;
@@ -273,6 +281,10 @@ void main()
         imageStore(framebufUnfilteredSpecular, pix, uvec4(0));
         imageStore(framebufDirectHitDist, pix, vec4(0.0));
         imageStoreReservoir(emptyReservoir(), pix);
+        if (globalUniform.directionalLightExists != 0)
+        {
+            imageStore(framebufNrdPenumbraRaw, pix, vec4(0.0));
+        }
         if (globalUniform.frameId != 0)
         {
             storeHistoryConfidence(pix, 0.0, 0.0, hasChangedLights);
@@ -298,6 +310,30 @@ void main()
     imageStoreUnfilteredSpecular(pix, specular);
     imageStore(framebufDirectHitDist, pix, vec4(signedDirectHitDist, unshadowedDiffLum, octDir.x, octDir.y));
     imageStoreReservoir(r, pix);
+
+    if (globalUniform.directionalLightExists != 0)
+    {
+        float penumbra = 0.0;
+        const DirectionalLight sun = decodeAsDirectionalLight(lightSources[LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET]);
+        if (dot(surf.normal, -sun.direction) > 0.0)
+        {
+            if (globalUniform.maxBounceShadowsLights > 0)
+            {
+                const vec2 sunRnd = rnd16_2(seed, RANDOM_SALT_LIGHT_POINT + 1u) * 0.99;
+                const LightSample sunSample = sampleDirectionalLight(sun, surf.position, sunRnd);
+                float occluderDist;
+                const float vis = traceVisibilityWithDistance(surf, sunSample.position, LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET, occluderDist);
+                penumbra = vis > 0.5
+                    ? NRD_FP16_MAX_VAL
+                    : min(max(occluderDist, 0.0) * tan(max(0.01, sun.angularRadius)) * 0.5, 32768.0);
+            }
+            else
+            {
+                penumbra = NRD_FP16_MAX_VAL;
+            }
+        }
+        imageStore(framebufNrdPenumbraRaw, pix, vec4(penumbra, 0.0, 0.0, 0.0));
+    }
 
     if (globalUniform.frameId != 0)
     {
