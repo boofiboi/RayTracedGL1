@@ -105,7 +105,7 @@ namespace RTGL1
 #define GEOM_INST_FLAG_MEDIA_TYPE_ACID (1 << 18)
 #define GEOM_INST_FLAG_EXACT_NORMALS (1 << 19)
 #define GEOM_INST_FLAG_IGNORE_REFRACT_AFTER (1 << 20)
-#define GEOM_INST_FLAG_RESERVED_5 (1 << 21)
+#define GEOM_INST_FLAG_WATER_STILL (1 << 21)
 #define GEOM_INST_FLAG_RESERVED_6 (1 << 22)
 #define GEOM_INST_FLAG_THIN_MEDIA (1 << 23)
 #define GEOM_INST_FLAG_REFRACT (1 << 24)
@@ -298,6 +298,10 @@ struct ShGlobalUniform
     uint32_t changedLightIndicesCur[32];
     uint32_t changedLightIndicesPrev[32];
     float nrdHitDistParams[4];
+    uint32_t cameraWaterParamsFromEngine;
+    uint32_t _waterPad0;
+    uint32_t _waterPad1;
+    uint32_t _waterPad2;
     int32_t instanceGeomInfoOffset[48];
     int32_t instanceGeomInfoOffsetPrev[48];
     int32_t instanceGeomCount[48];

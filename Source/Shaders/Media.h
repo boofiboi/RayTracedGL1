@@ -63,9 +63,9 @@ float resolveWaterReflectivity( const float perMatWaterReflectivity )
 
 vec3 getWaterExtinction( const vec3 waterColor, const float waterDensity )
 {
-    // waterColor is a transmittance at 1 meter, waterWorldScale converts meters to world units
-    return -log( clamp( waterColor, vec3( 0.0001 ), vec3( 1.0 ) ) ) *
-           ( globalUniform.waterWorldScale * max( waterDensity, 0.0 ) );
+    const vec3 tint = clamp( waterColor, vec3( 0.0 ), vec3( 1.0 ) );
+    const vec3 absorption = mix( vec3( 1.0 ), vec3( 1.0 ) - tint, 0.85 );
+    return absorption * ( globalUniform.waterWorldScale * max( waterDensity, 0.0 ) );
 }
 
 vec3 getMediaTransmittance( uint media, float distance, vec3 perMatWaterColor, float perMatWaterDensity )
@@ -100,9 +100,9 @@ vec3 getWaterVolumetricFog( uint media, vec3 perMatWaterColor, vec3 transmittanc
         return vec3( 0.0 );
     }
 
-    // fake inscattering: the more light is absorbed, the more the water body color shows
-    vec3 inscattering = ( vec3( 1.0 ) - transmittance ) * resolveWaterColor( perMatWaterColor ) * WATER_FOG_INTENSITY;
-    return inscattering;
+    const vec3 tint = clamp( resolveWaterColor( perMatWaterColor ), vec3( 0.0 ), vec3( 1.0 ) );
+    const float scatterAmount = 1.0 - dot( transmittance, vec3( 0.2125, 0.7154, 0.0721 ) );
+    return scatterAmount * tint * WATER_FOG_INTENSITY;
 }
 
 float getMediaSkyDistance( const vec3 rayDir )

@@ -232,6 +232,24 @@ ShPayload tracePrimaryRay(vec3 origin, vec3 direction)
     return g_payload; 
 }
 
+ShPayload traceWaterProbeRay(vec3 origin, vec3 direction)
+{
+    resetPayload();
+
+    uint cullMask = getPrimaryVisibilityCullMask();
+
+    traceRayEXT(
+        topLevelAS,
+        0,
+        cullMask,
+        0, 0,
+        SBT_INDEX_MISS_DEFAULT,
+        origin, 0.001, direction, globalUniform.rayLength,
+        PAYLOAD_INDEX_DEFAULT);
+
+    return g_payload;
+}
+
 ShPayload traceReflectionRefractionRay(vec3 origin, vec3 direction, uint surfInstCustomIndex, uint geometryInstanceFlags, bool isRefraction)
 {
     resetPayload();

@@ -358,10 +358,33 @@ void RTGL1::VulkanDevice::FillUniform( RTGL1::ShGlobalUniform* gu,
         gu->indexOfRefractionWater = std::max( 0.0f, params.indexOfRefractionWater );
         gu->thinMediaWidth         = std::max( 0.0f, params.thinMediaWidth );
 
-        gu->waterColorAndDensity[ 0 ] = std::clamp( params.waterColor.data[ 0 ], 0.0f, 1.0f );
-        gu->waterColorAndDensity[ 1 ] = std::clamp( params.waterColor.data[ 1 ], 0.0f, 1.0f );
-        gu->waterColorAndDensity[ 2 ] = std::clamp( params.waterColor.data[ 2 ], 0.0f, 1.0f );
+        gu->waterColorAndDensity[ 0 ] = std::pow( std::clamp( params.waterColor.data[ 0 ], 0.0f, 1.0f ), 2.2f );
+        gu->waterColorAndDensity[ 1 ] = std::pow( std::clamp( params.waterColor.data[ 1 ], 0.0f, 1.0f ), 2.2f );
+        gu->waterColorAndDensity[ 2 ] = std::pow( std::clamp( params.waterColor.data[ 2 ], 0.0f, 1.0f ), 2.2f );
         gu->waterColorAndDensity[ 3 ] = std::max( 0.0f, params.waterDensity );
+        gu->cameraWaterParamsFromEngine = 0;
+
+        if( gu->cameraMediaType == MEDIA_TYPE_WATER &&
+            !Utils::IsCstrEmpty( params.pCameraWaterTextureName ) )
+        {
+            gu->cameraWaterParamsFromEngine = 1;
+            if( auto meta = textureMetaManager->Access( params.pCameraWaterTextureName ) )
+            {
+                if( meta->waterColor )
+                {
+                    gu->waterColorAndDensity[ 0 ] =
+                        std::pow( std::clamp( float( ( *meta->waterColor )[ 0 ] ) / 255.0f, 0.0f, 1.0f ), 2.2f );
+                    gu->waterColorAndDensity[ 1 ] =
+                        std::pow( std::clamp( float( ( *meta->waterColor )[ 1 ] ) / 255.0f, 0.0f, 1.0f ), 2.2f );
+                    gu->waterColorAndDensity[ 2 ] =
+                        std::pow( std::clamp( float( ( *meta->waterColor )[ 2 ] ) / 255.0f, 0.0f, 1.0f ), 2.2f );
+                }
+                if( meta->waterDensity )
+                {
+                    gu->waterColorAndDensity[ 3 ] = std::max( 0.0f, *meta->waterDensity );
+                }
+            }
+        }
 
         // to convert "color at 1 meter" into a per-world-unit extinction
         gu->waterWorldScale = sceneImportExport->GetWorldScale();

@@ -337,6 +337,7 @@ typedef enum RgMeshPrimitiveFlagBits
     RG_MESH_PRIMITIVE_ACID                  = 8192,
     RG_MESH_PRIMITIVE_THIN_MEDIA            = 16384,
     RG_MESH_PRIMITIVE_SKY_VISIBILITY        = 32768,
+    RG_MESH_PRIMITIVE_WATER_STILL           = 65536,
 } RgMeshPrimitiveFlagBits;
 typedef uint32_t RgMeshPrimitiveFlags;
 
@@ -927,6 +928,7 @@ typedef struct RgDrawFrameReflectRefractParams
     float           waterTextureAreaScale;
     // If true, portal normal will be twirled around its 'inPosition'.
     RgBool32        portalNormalTwirl;
+    const char*     pCameraWaterTextureName;
 } RgDrawFrameReflectRefractParams;
 
 typedef enum RgRenderUpscaleTechnique

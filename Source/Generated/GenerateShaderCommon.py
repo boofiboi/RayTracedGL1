@@ -340,7 +340,7 @@ CONST = {
     "GEOM_INST_FLAG_MEDIA_TYPE_ACID"        : BIT( 18 ),
     "GEOM_INST_FLAG_EXACT_NORMALS"          : BIT( 19 ),
     "GEOM_INST_FLAG_IGNORE_REFRACT_AFTER"   : BIT( 20 ),
-    "GEOM_INST_FLAG_RESERVED_5"             : BIT( 21 ),
+    "GEOM_INST_FLAG_WATER_STILL"            : BIT( 21 ),
     "GEOM_INST_FLAG_RESERVED_6"             : BIT( 22 ),
     "GEOM_INST_FLAG_THIN_MEDIA"             : BIT( 23 ),
     "GEOM_INST_FLAG_REFRACT"                : BIT( 24 ),
@@ -617,6 +617,11 @@ GLOBAL_UNIFORM_STRUCT = [
     (TYPE_UINT32,       4,      "changedLightIndicesCur",           CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
     (TYPE_UINT32,       4,      "changedLightIndicesPrev",          CONST["MAX_CHANGED_LIGHTS_COUNT"] // 4),
     (TYPE_FLOAT32,      4,      "nrdHitDistParams",                 1),
+
+    (TYPE_UINT32,       1,      "cameraWaterParamsFromEngine",      1),
+    (TYPE_UINT32,       1,      "_waterPad0",                       1),
+    (TYPE_UINT32,       1,      "_waterPad1",                       1),
+    (TYPE_UINT32,       1,      "_waterPad2",                       1),
 
     #(TYPE_FLOAT32,      1,      "_pad0",                            1),
     #(TYPE_FLOAT32,      1,      "_pad1",                            1),

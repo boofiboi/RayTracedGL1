@@ -308,7 +308,7 @@ namespace Utils
     constexpr RgColor4DPacked32 PackColorFromFloat( float r, float g, float b, float a )
     {
         constexpr auto toUint8 = []( float c ) {
-            return uint8_t( std::clamp( int32_t( c * 255.0f ), 0, 255 ) );
+            return uint8_t( std::clamp( int32_t( c * 255.0f + 0.5f ), 0, 255 ) );
         };
 
         return PackColor( toUint8( r ), toUint8( g ), toUint8( b ), toUint8( a ) );

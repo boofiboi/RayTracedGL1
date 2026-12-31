@@ -113,7 +113,16 @@ auto RTGL1::TextureMetaManager::Access( const char* pTextureName ) const
 
     if( normalized != strTextureName )
     {
-        return Find( normalized );
+        if( auto meta = Find( normalized ) )
+        {
+            return meta;
+        }
+    }
+
+    std::string mapsForm = std::string( MAPS_PREFIX ) + normalized + std::string( MIP_SUFFIX );
+    if( mapsForm != strTextureName )
+    {
+        return Find( mapsForm );
     }
 
     return std::nullopt;

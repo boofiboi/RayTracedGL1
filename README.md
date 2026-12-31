@@ -31,7 +31,7 @@ This fork introduces major graphical, upscaling, and platform improvements over 
 
 ### Platform & Material Features
 * **Native Linux Support:** Full support for Linux builds.
-* **Per-Texture Water Semantics:** Customizable water properties for brushes/textures flagged with `"isWater": true`, allowing dirty or murky water in maps like `ba_canal2` and *Residue Processing*.
+* **Per-Texture Water Semantics:** Customizable water properties for brushes/textures flagged with `"isWater": true`, allowing dirty or murky water in maps like `ba_canal2` and *Residue Processing*. `"waterColor"` is sRGB `[0..255]` tint/scatter color, `"waterDensity"` is absorption strength per meter (`0.0` crystal clear, `0.25` clear pool, `0.5` murky river, `1.0` heavy canal, `2.0+` thick coolant), and `"waterReflectivity"` is a `[0, 1]` multiplier on dielectric water Fresnel (total internal reflection remains `1.0`).
 
 | Parameter | Type | Description |
 | :--- | :--- | :--- |

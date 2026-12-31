@@ -98,7 +98,7 @@
 #define GEOM_INST_FLAG_MEDIA_TYPE_ACID (1 << 18)
 #define GEOM_INST_FLAG_EXACT_NORMALS (1 << 19)
 #define GEOM_INST_FLAG_IGNORE_REFRACT_AFTER (1 << 20)
-#define GEOM_INST_FLAG_RESERVED_5 (1 << 21)
+#define GEOM_INST_FLAG_WATER_STILL (1 << 21)
 #define GEOM_INST_FLAG_RESERVED_6 (1 << 22)
 #define GEOM_INST_FLAG_THIN_MEDIA (1 << 23)
 #define GEOM_INST_FLAG_REFRACT (1 << 24)
@@ -293,6 +293,10 @@ struct ShGlobalUniform
     uvec4 changedLightIndicesCur[8];
     uvec4 changedLightIndicesPrev[8];
     vec4 nrdHitDistParams;
+    uint cameraWaterParamsFromEngine;
+    uint _waterPad0;
+    uint _waterPad1;
+    uint _waterPad2;
     ivec4 instanceGeomInfoOffset[12];
     ivec4 instanceGeomInfoOffsetPrev[12];
     ivec4 instanceGeomCount[12];

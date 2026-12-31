@@ -327,9 +327,9 @@ void main()
     // they take precedence
     vec3  cameraWaterColor   = globalUniform.waterColorAndDensity.rgb;
     float cameraWaterDensity = globalUniform.waterColorAndDensity.a;
-    if( currentRayMedia == MEDIA_TYPE_WATER )
+    if( currentRayMedia == MEDIA_TYPE_WATER && globalUniform.cameraWaterParamsFromEngine == 0 )
     {
-        const ShPayload upProbe = tracePrimaryRay( cameraOrigin, globalUniform.worldUpVector.xyz );
+        const ShPayload upProbe = traceWaterProbeRay( cameraOrigin, globalUniform.worldUpVector.xyz );
         if( doesPayloadContainHitInfo( upProbe ) )
         {
             int instId, instCustomIndex;
@@ -545,18 +545,19 @@ void main()
             !isPortal && ( newRayMedia == MEDIA_TYPE_WATER || currentRayMedia == MEDIA_TYPE_WATER ||
                            newRayMedia == MEDIA_TYPE_ACID || currentRayMedia == MEDIA_TYPE_ACID );
 
+        const bool isWaterStill = ( h.geometryInstanceFlags & GEOM_INST_FLAG_WATER_STILL ) != 0;
         const vec3 normal =
-            getNormal( h.hitPosition, h.normal, rayCone, rayDir, isWater, wasPortal );
+            getNormal( h.hitPosition, h.normal, rayCone, rayDir, isWater && !isWaterStill, wasPortal );
 
         vec3  rayOrigin = h.hitPosition;
-        bool  doSplit   = isWater && !wasSplit;
+        bool  doSplit   = false;
         bool  doRefraction;
         vec3  refractionDir;
         float F;
 
         if (toRefract && calcRefractionDirection(curIndexOfRefraction, newIndexOfRefraction, rayDir, normal, refractionDir))
         {
-            doRefraction = isWater ? isPixOdd : true;
+            doRefraction = true;
             float cosI = abs(dot(normal, rayDir));
             float cosT = abs(dot(normal, refractionDir));
             F = getFresnelDielectric(curIndexOfRefraction, newIndexOfRefraction, cosI, cosT);
@@ -576,7 +577,7 @@ void main()
 
         if (doRefraction)
         {
-            if (!isWater && F > 0.0001)
+            if (F > 0.0001)
             {
                 const vec3 reflDir = reflect( normalize( rayDir ), normal );
                 const ShPayload reflPayload = traceReflectionRefractionRay(
@@ -584,7 +585,9 @@ void main()
 
                 if (!doesPayloadContainHitInfo(reflPayload))
                 {
-                    glassReflection += throughput * F * getSky(reflDir);
+                    const vec3 reflTrans = getMediaTransmittance(currentRayMedia, getMediaSkyDistance(reflDir), currentWaterColor, currentWaterDensity);
+                    fogAccum += throughput * F * getWaterVolumetricFog(currentRayMedia, currentWaterColor, reflTrans);
+                    glassReflection += throughput * F * reflTrans * getSky(reflDir);
                 }
                 else
                 {
@@ -645,8 +648,10 @@ void main()
                         const vec3 reflDirect = processDirectIllumination(randomSeed, reflSurf, 1);
                         reflRadiance = reflDirect * reflHit.albedo;
                     }
-                    glassReflection += throughput * F * reflRadiance;
-                    screenEmission += throughput * F * reflEmis;
+                    const vec3 reflTrans = getMediaTransmittance(currentRayMedia, reflRayLen, currentWaterColor, currentWaterDensity);
+                    fogAccum += throughput * F * getWaterVolumetricFog(currentRayMedia, currentWaterColor, reflTrans);
+                    glassReflection += throughput * F * reflTrans * reflRadiance;
+                    screenEmission += throughput * F * reflTrans * reflEmis;
                 }
             }
 
@@ -678,8 +683,11 @@ void main()
             if( newRayMedia != currentRayMedia )
             {
                 currentRayMedia = newRayMedia;
-                currentWaterColor = resolveWaterColor( h.waterColor );
-                currentWaterDensity = resolveWaterDensity( h.waterDensity );
+                if( newRayMedia == MEDIA_TYPE_WATER )
+                {
+                    currentWaterColor = resolveWaterColor( h.waterColor );
+                    currentWaterDensity = resolveWaterDensity( h.waterDensity );
+                }
             }
         }
         else if (isPortal)
