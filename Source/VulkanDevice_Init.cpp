@@ -188,6 +188,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
     , forceUpscalerReset( false )
     , waitForOutOfFrameFence( false )
     , ovrdFolder( Utils::SafeCstr( info->pOverrideFolderPath ) )
+    , upscaledMatFolder( Utils::SafeCstr( info->pUpscaledTexturesFolderPath ) )
     , libconfig( ReadConfig( info->pConfigPath ) )
     , debugMessenger( VK_NULL_HANDLE )
     , userPrint{ std::make_unique< UserPrint >( info->pfnPrint, info->pUserPrintData ) }
@@ -283,7 +284,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
         devmode = std::make_unique<Devmode>();
 
-        observer = std::make_unique< FolderObserver >( ovrdFolder );
+        observer = std::make_unique< FolderObserver >( ovrdFolder, upscaledMatFolder );
     }
 #endif
 
@@ -316,7 +317,8 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         ovrdFolder / "DirtMask.ktx2",
         info->pbrTextureSwizzling,
         !!info->textureSamplerForceNormalMapFilterLinear,
-        IsDevMode() );
+        IsDevMode(),
+        upscaledMatFolder );
 
     textureMetaManager = std::make_shared< TextureMetaManager >(
         ovrdFolder / DATABASE_FOLDER );

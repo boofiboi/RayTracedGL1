@@ -34,7 +34,8 @@ namespace RTGL1
 class FolderObserver
 {
 public:
-    explicit FolderObserver( const std::filesystem::path& ovrdFolder );
+    explicit FolderObserver( const std::filesystem::path& ovrdFolder,
+                             const std::filesystem::path& upscaledMatFolder = {} );
     ~FolderObserver();
 
     FolderObserver( const FolderObserver& other )                = delete;

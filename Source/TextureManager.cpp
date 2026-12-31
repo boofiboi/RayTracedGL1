@@ -74,6 +74,34 @@ auto FindEmptySlot( std::vector< Texture >& textures )
 }
 
 
+static std::string NormalizeUpscaledKey( std::string_view raw )
+{
+    std::string out;
+    out.reserve( raw.size() );
+    for( char c : raw )
+    {
+        switch( c )
+        {
+            case '<':
+            case '>':
+            case ':':
+            case '\"':
+            case '|':
+            case '?':
+            case '*':
+                out.push_back( '_' );
+                break;
+            case '\\':
+                out.push_back( '/' );
+                break;
+            default:
+                out.push_back( static_cast< char >( std::tolower( static_cast< unsigned char >( c ) ) ) );
+                break;
+        }
+    }
+    return out;
+}
+
 TextureManager::TextureManager( VkDevice                                _device,
                                 std::shared_ptr< MemoryAllocator >      _memAllocator,
                                 std::shared_ptr< SamplerManager >       _samplerMgr,
@@ -82,7 +110,8 @@ TextureManager::TextureManager( VkDevice                                _device,
                                 const std::filesystem::path&            _dirtMaskTexturePath,
                                 RgTextureSwizzling                      _pbrSwizzling,
                                 bool                                    _forceNormalMapFilterLinear,
-                                bool                                    _isDevMode )
+                                bool                                    _isDevMode,
+                                const std::filesystem::path&            _upscaledMatFolder )
     : device( _device )
     , pbrSwizzling( _pbrSwizzling )
     , imageLoaderKtx( std::make_shared< ImageLoader >() )
@@ -108,6 +137,8 @@ TextureManager::TextureManager( VkDevice                                _device,
     textureUploader = std::make_shared< TextureUploader >( device, memAllocator );
 
     textures.resize( TEXTURE_COUNT_MAX );
+
+    BuildUpscaledIndex( _upscaledMatFolder );
 
     // submit cmd to create empty texture
     {
@@ -388,6 +419,79 @@ void TextureManager::SubmitDescriptors( uint32_t                         frameIn
     textureDesc->FlushDescWrites();
 }
 
+void TextureManager::BuildUpscaledIndex( const std::filesystem::path& folder )
+{
+    upscaledFiles.clear();
+    upscaledMatFolder = folder;
+
+    if( folder.empty() )
+    {
+        return;
+    }
+
+    std::filesystem::path base = folder;
+    while( !base.empty() && !base.has_filename() )
+    {
+        base = base.parent_path();
+    }
+    upscaledMatFolder = base;
+
+    std::error_code ec;
+    if( !std::filesystem::is_directory( base, ec ) )
+    {
+        return;
+    }
+
+    for( const auto& entry : std::filesystem::recursive_directory_iterator( base, ec ) )
+    {
+        if( ec || !entry.is_regular_file( ec ) )
+        {
+            continue;
+        }
+
+        std::string ext = NormalizeUpscaledKey( entry.path().extension().string() );
+        if( ext != ".ktx2" )
+        {
+            continue;
+        }
+
+        std::string rel = entry.path().lexically_relative( base ).generic_string();
+        if( rel.empty() )
+        {
+            continue;
+        }
+
+        upscaledFiles.emplace( NormalizeUpscaledKey( rel ), entry.path() );
+    }
+
+    debug::Info( "Indexed {} upscaled texture overrides from {}",
+                 upscaledFiles.size(),
+                 base.string() );
+}
+
+std::filesystem::path TextureManager::FindUpscaledTexturePath( std::string_view name,
+                                                               std::string_view postfix ) const
+{
+    if( upscaledFiles.empty() )
+    {
+        return {};
+    }
+
+    std::string rel;
+    rel.reserve( name.size() + postfix.size() + 5 );
+    rel.append( name );
+    rel.append( postfix );
+    rel.append( ".ktx2" );
+
+    auto it = upscaledFiles.find( NormalizeUpscaledKey( rel ) );
+    if( it != upscaledFiles.end() )
+    {
+        return it->second;
+    }
+
+    return {};
+}
+
 bool TextureManager::TryCreateMaterial( VkCommandBuffer              cmd,
                                         uint32_t                     frameIndex,
                                         const RgOriginalTextureInfo& info,
@@ -417,11 +521,19 @@ bool TextureManager::TryCreateMaterial( VkCommandBuffer              cmd,
 
 
     // clang-format off
+    std::filesystem::path upscaledPaths[] = {
+        isdevmode ? std::filesystem::path{} : FindUpscaledTexturePath( info.pTextureName, postfixes[ 0 ] ),
+        isdevmode ? std::filesystem::path{} : FindUpscaledTexturePath( info.pTextureName, postfixes[ 1 ] ),
+        isdevmode ? std::filesystem::path{} : FindUpscaledTexturePath( info.pTextureName, postfixes[ 2 ] ),
+        isdevmode ? std::filesystem::path{} : FindUpscaledTexturePath( info.pTextureName, postfixes[ 3 ] ),
+    };
+    static_assert( std::size( upscaledPaths ) == TEXTURES_PER_MATERIAL_COUNT );
+
     TextureOverrides ovrd[] = {
-        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 0 ], info.pPixels, info.size, VK_FORMAT_R8G8B8A8_SRGB, OnlyKTX2LoaderIfNonDevMode() ),
-        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 1 ], nullptr, {}, VK_FORMAT_R8G8B8A8_UNORM, OnlyKTX2LoaderIfNonDevMode() ),
-        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 2 ], nullptr, {}, VK_FORMAT_R8G8B8A8_UNORM, OnlyKTX2LoaderIfNonDevMode() ),
-        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 3 ], nullptr, {}, VK_FORMAT_R8G8B8A8_SRGB, OnlyKTX2LoaderIfNonDevMode() ),
+        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 0 ], info.pPixels, info.size, VK_FORMAT_R8G8B8A8_SRGB, OnlyKTX2LoaderIfNonDevMode(), upscaledPaths[ 0 ] ),
+        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 1 ], nullptr, {}, VK_FORMAT_R8G8B8A8_UNORM, OnlyKTX2LoaderIfNonDevMode(), upscaledPaths[ 1 ] ),
+        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 2 ], nullptr, {}, VK_FORMAT_R8G8B8A8_UNORM, OnlyKTX2LoaderIfNonDevMode(), upscaledPaths[ 2 ] ),
+        TextureOverrides( ovrdFolder, info.pTextureName, postfixes[ 3 ], nullptr, {}, VK_FORMAT_R8G8B8A8_SRGB, OnlyKTX2LoaderIfNonDevMode(), upscaledPaths[ 3 ] ),
     };
     static_assert( std::size( ovrd ) == TEXTURES_PER_MATERIAL_COUNT );
     // clang-format on

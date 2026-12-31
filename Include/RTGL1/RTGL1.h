@@ -228,6 +228,7 @@ typedef struct RgInstanceCreateInfo
     const char*                 pConfigPath;
 
     const char*                 pOverrideFolderPath;
+    const char*                 pUpscaledTexturesFolderPath;
 
     // Optional function to print messages from the library.
     // Requires "VulkanValidation" in the configuration file.

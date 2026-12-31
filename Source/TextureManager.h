@@ -55,7 +55,8 @@ public:
                     const std::filesystem::path&            dirtMaskTexturePath,
                     RgTextureSwizzling                      pbrSwizzling,
                     bool                                    forceNormalMapFilterLinear,
-                    bool                                    isDevMode );
+                    bool                                    isDevMode,
+                    const std::filesystem::path&            upscaledMatFolder = {} );
     ~TextureManager() override;
 
     TextureManager( const TextureManager& other )                = delete;
@@ -207,6 +208,13 @@ private:
     std::shared_ptr< SamplerManager >     samplerMgr;
     std::shared_ptr< TextureDescriptors > textureDesc;
     std::shared_ptr< TextureUploader >    textureUploader;
+
+    void BuildUpscaledIndex( const std::filesystem::path& folder );
+    std::filesystem::path FindUpscaledTexturePath( std::string_view name,
+                                                   std::string_view postfix ) const;
+
+    std::filesystem::path upscaledMatFolder;
+    rgl::unordered_map< std::string, std::filesystem::path > upscaledFiles;
 
     std::vector< Texture >               textures;
     // Textures are not destroyed immediately, but only when they are not in use anymore

@@ -177,7 +177,8 @@ TextureOverrides::TextureOverrides( const std::filesystem::path& _ovrdFolder,
                                     const void*                  _defaultPixels,
                                     const RgExtent2D&            _defaultSize,
                                     VkFormat                     _defaultFormat,
-                                    Loader                       _loader )
+                                    Loader                       _loader,
+                                    const std::filesystem::path& _upscaledFullPath )
     : result{ std::nullopt }, debugname{}, iloader( std::move( _loader ) )
 {
     Utils::SafeCstrCopy( debugname, _name );
@@ -185,6 +186,18 @@ TextureOverrides::TextureOverrides( const std::filesystem::path& _ovrdFolder,
     
     std::visit(
         [ & ]( auto&& specific ) {
+            if( !_upscaledFullPath.empty() )
+            {
+                if( auto r = loader::Load( specific, _upscaledFullPath ) )
+                {
+                    r->format = Utils::IsSRGB( _defaultFormat ) ? Utils::ToSRGB( r->format )
+                                                                : Utils::ToUnorm( r->format );
+
+                    result = r;
+                    path   = _upscaledFullPath;
+                    return;
+                }
+            }
             if( auto r = loader::Load( specific, _ovrdFolder, _name, _postfix, path ) )
             {
                 r->format = Utils::IsSRGB( _defaultFormat ) ? Utils::ToSRGB( r->format )

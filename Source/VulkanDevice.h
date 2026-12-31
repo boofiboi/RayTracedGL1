@@ -265,6 +265,7 @@ private:
     std::shared_ptr< CubemapManager >     cubemapManager;
 
     std::filesystem::path ovrdFolder;
+    std::filesystem::path upscaledMatFolder;
 
     LibraryConfig                     libconfig;
     VkDebugUtilsMessengerEXT          debugMessenger;

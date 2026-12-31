@@ -69,7 +69,8 @@ namespace
 }
 }
 
-RTGL1::FolderObserver::FolderObserver( const fs::path &ovrdFolder )
+RTGL1::FolderObserver::FolderObserver( const fs::path &ovrdFolder,
+                                        const fs::path &upscaledMatFolder )
 {
     foldersToCheck = {
         ovrdFolder / DATABASE_FOLDER,
@@ -78,6 +79,10 @@ RTGL1::FolderObserver::FolderObserver( const fs::path &ovrdFolder )
         ovrdFolder / TEXTURES_FOLDER,
         ovrdFolder / TEXTURES_FOLDER_DEV,
     };
+    if( !upscaledMatFolder.empty() )
+    {
+        foldersToCheck.push_back( upscaledMatFolder );
+    }
 }
 
 RTGL1::FolderObserver::~FolderObserver()
