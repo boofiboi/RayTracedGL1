@@ -413,6 +413,10 @@ ShHitInfo getHitInfoBounce(
 #endif // HITINFO_INL_INDIR
 
 
+#if defined( HITINFO_INL_INDIR )
+    h.roughness = 1.0;
+    h.metallic  = 0.0;
+#else
     if( tr.occlusionRougnessMetallicTexture != MATERIAL_NO_TEXTURE )
     {
         const vec3 orm =
@@ -420,8 +424,6 @@ ShHitInfo getHitInfoBounce(
             getTextureSampleGrad( tr.occlusionRougnessMetallicTexture, texCoords[ 0 ], dTdx[ 0 ], dTdy[ 0 ] ).xyz;
     #elif defined( HITINFO_INL_RFL )
             getTextureSampleDerivSet( tr.occlusionRougnessMetallicTexture, texCoords[ 0 ], derivSet, 0 ).xyz;
-    #elif defined( HITINFO_INL_INDIR )
-            getTextureSampleLod( tr.occlusionRougnessMetallicTexture, texCoords[ 0 ], lod ).xyz;
     #endif
 
         h.roughness = orm[ 1 ];
@@ -437,6 +439,7 @@ ShHitInfo getHitInfoBounce(
     {
         h.roughness = max( h.roughness, 0.06 );
     }
+#endif
 
 
     if( tr.emissiveTexture != MATERIAL_NO_TEXTURE )

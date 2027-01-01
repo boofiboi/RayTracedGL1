@@ -561,10 +561,24 @@ typedef struct RgSpotLightUploadInfo
     float               angleInner;
 } RgSpotLightUploadInfo;
 
+typedef struct RgCapsuleLightUploadInfo
+{
+    uint64_t            uniqueID;
+    RgBool32            isExportable;
+    RgLightExtraInfo    extra;
+    RgColor4DPacked32   color;
+    float               intensity;
+    RgFloat3D           start;
+    RgFloat3D           end;
+    float               radius;
+    const char*         pTextureName;
+} RgCapsuleLightUploadInfo;
+
 RGAPI RgResult RGCONV rgUploadDirectionalLight( RgInstance instance, const RgDirectionalLightUploadInfo* pInfo );
 RGAPI RgResult RGCONV rgUploadSphericalLight( RgInstance instance, const RgSphericalLightUploadInfo* pInfo );
 RGAPI RgResult RGCONV rgUploadSpotLight( RgInstance instance, const RgSpotLightUploadInfo* pInfo );
 RGAPI RgResult RGCONV rgUploadPolygonalLight( RgInstance instance, const RgPolygonalLightUploadInfo* pInfo );
+RGAPI RgResult RGCONV rgUploadCapsuleLight( RgInstance instance, const RgCapsuleLightUploadInfo* pInfo );
 
 
 

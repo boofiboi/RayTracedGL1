@@ -22,10 +22,12 @@
 
 #include <cmath>
 #include <array>
+#include <cstring>
 
 #include "Generated/ShaderCommonC.h"
 #include "CmdLabel.h"
 #include "RgException.h"
+#include "TextureManager.h"
 #include "Utils.h"
 
 namespace RTGL1
@@ -43,8 +45,10 @@ constexpr VkDeviceSize GRID_LIGHTS_COUNT =
 }
 
 RTGL1::LightManager::LightManager( VkDevice                            _device,
-                                   std::shared_ptr< MemoryAllocator >& _allocator )
+                                   std::shared_ptr< MemoryAllocator >& _allocator,
+                                   std::shared_ptr< TextureManager >   _textureManager )
     : device( _device )
+    , textureManager( std::move( _textureManager ) )
     , regLightCount( 0 )
     , regLightCount_Prev( 0 )
     , dirLightCount( 0 )
@@ -232,6 +236,36 @@ RTGL1::ShLightEncoded EncodeAsSpotLight( const RgSpotLightUploadInfo& info, floa
     return lt;
 }
 
+RTGL1::ShLightEncoded EncodeAsCapsuleLight( const RgCapsuleLightUploadInfo& info,
+                                            const RgFloat3D&                texColor,
+                                            float                           length,
+                                            float                           mult )
+{
+    float radius = std::max( RTGL1::MIN_SPHERE_RADIUS, info.radius );
+    float area   = 2.0f * radius * length + float( RTGL1::RG_PI ) * radius * radius;
+
+    auto fcolor = RTGL1::Utils::UnpackColor4DPacked32< RgFloat3D >( info.color );
+
+    RTGL1::ShLightEncoded lt = {};
+    lt.lightType             = LIGHT_TYPE_CAPSULE;
+
+    lt.color[ 0 ] = fcolor.data[ 0 ] * texColor.data[ 0 ] * info.intensity / area * mult;
+    lt.color[ 1 ] = fcolor.data[ 1 ] * texColor.data[ 1 ] * info.intensity / area * mult;
+    lt.color[ 2 ] = fcolor.data[ 2 ] * texColor.data[ 2 ] * info.intensity / area * mult;
+
+    lt.data_0[ 0 ] = info.start.data[ 0 ];
+    lt.data_0[ 1 ] = info.start.data[ 1 ];
+    lt.data_0[ 2 ] = info.start.data[ 2 ];
+    lt.data_0[ 3 ] = radius;
+
+    lt.data_1[ 0 ] = info.end.data[ 0 ];
+    lt.data_1[ 1 ] = info.end.data[ 1 ];
+    lt.data_1[ 2 ] = info.end.data[ 2 ];
+    lt.data_1[ 3 ] = length;
+
+    return lt;
+}
+
 uint32_t GetLightArrayEnd( uint32_t regCount, uint32_t dirCount )
 {
     // assuming that reg lights are always after directional ones
@@ -342,6 +376,7 @@ RTGL1::LightArrayIndex RTGL1::LightManager::GetIndex( const ShLightEncoded& enco
         case LIGHT_TYPE_SPHERE:
         case LIGHT_TYPE_TRIANGLE:
         case LIGHT_TYPE_SPOT:
+        case LIGHT_TYPE_CAPSULE:
             return LightArrayIndex{ LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET + regLightCount };
         default: assert( 0 ); return LightArrayIndex{ 0 };
     }
@@ -354,7 +389,8 @@ void RTGL1::LightManager::IncrementCount( const ShLightEncoded& encodedLight )
         case LIGHT_TYPE_DIRECTIONAL: dirLightCount++; break;
         case LIGHT_TYPE_SPHERE:
         case LIGHT_TYPE_TRIANGLE:
-        case LIGHT_TYPE_SPOT: regLightCount++; break;
+        case LIGHT_TYPE_SPOT:
+        case LIGHT_TYPE_CAPSULE: regLightCount++; break;
         default: assert( 0 );
     }
 }
@@ -516,6 +552,44 @@ void RTGL1::LightManager::Add( uint32_t frameIndex, const RgDirectionalLightUplo
     AddInternal( frameIndex,
                  info.uniqueID,
                  encoded );
+}
+
+void RTGL1::LightManager::Add( uint32_t frameIndex, const RgCapsuleLightUploadInfo& info )
+{
+    if( IsLightColorTooDim( info ) || info.radius < 0.0f )
+    {
+        return;
+    }
+
+    float mult = CalculateLightStyle( info, lightstyles );
+    if( mult <= 0.0f )
+    {
+        return;
+    }
+
+    const float dx     = info.end.data[ 0 ] - info.start.data[ 0 ];
+    const float dy     = info.end.data[ 1 ] - info.start.data[ 1 ];
+    const float dz     = info.end.data[ 2 ] - info.start.data[ 2 ];
+    const float length = std::sqrt( dx * dx + dy * dy + dz * dz );
+    if( length <= 1e-5f )
+    {
+        return;
+    }
+
+    RgFloat3D texColor = { 1.0f, 1.0f, 1.0f };
+    if( textureManager && info.pTextureName )
+    {
+        texColor = textureManager->GetMaterialRepresentativeColor( info.pTextureName );
+    }
+
+    if( texColor.data[ 0 ] + texColor.data[ 1 ] + texColor.data[ 2 ] <= 1e-5f )
+    {
+        return;
+    }
+
+    AddInternal( frameIndex,
+                 info.uniqueID,
+                 EncodeAsCapsuleLight( info, texColor, length, mult ) );
 }
 
 void RTGL1::LightManager::GetDirectionalLightDirection( float outDir[ 3 ] ) const

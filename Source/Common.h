@@ -97,11 +97,13 @@ void EndCmdLabel( VkCommandBuffer cmd );
 using GenericLight = std::variant< RgDirectionalLightUploadInfo,
                                    RgSphericalLightUploadInfo,
                                    RgSpotLightUploadInfo,
-                                   RgPolygonalLightUploadInfo >;
+                                   RgPolygonalLightUploadInfo,
+                                   RgCapsuleLightUploadInfo >;
 
 using GenericLightPtr = std::variant< const RgDirectionalLightUploadInfo*,
                                       const RgSphericalLightUploadInfo*,
                                       const RgSpotLightUploadInfo*,
-                                      const RgPolygonalLightUploadInfo* >;
+                                      const RgPolygonalLightUploadInfo*,
+                                      const RgCapsuleLightUploadInfo* >;
 
 }

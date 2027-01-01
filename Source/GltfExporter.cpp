@@ -1029,6 +1029,18 @@ private:
 #endif
     }
 
+    static cgltf_light MakeLight( const RgCapsuleLightUploadInfo& cap )
+    {
+        auto fcolor = RTGL1::Utils::UnpackColor4DPacked32< RgFloat3D >( cap.color );
+
+        return cgltf_light{
+            .name      = nullptr,
+            .color     = { RG_ACCESS_VEC3( fcolor.data ) },
+            .intensity = LuminousFluxToCandela( cap.intensity ),
+            .type      = cgltf_light_type_point,
+        };
+    }
+
 
     static RgTransform MakeTransform( const RgDirectionalLightUploadInfo& sun )
     {
@@ -1054,6 +1066,17 @@ private:
 #else
         return RG_TRANSFORM_IDENTITY;
 #endif
+    }
+
+    static RgTransform MakeTransform( const RgCapsuleLightUploadInfo& cap )
+    {
+        RgFloat3D center = {
+            ( cap.start.data[ 0 ] + cap.end.data[ 0 ] ) * 0.5f,
+            ( cap.start.data[ 1 ] + cap.end.data[ 1 ] ) * 0.5f,
+            ( cap.start.data[ 2 ] + cap.end.data[ 2 ] ) * 0.5f,
+        };
+
+        return RTGL1::Utils::MakeTransform( center, { 0, 0, 1 } );
     }
 
 public:

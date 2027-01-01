@@ -24,7 +24,7 @@
 namespace RTGL1
 {
 // extension functions' definitions
-#define VK_EXTENSION_FUNCTION( fname ) PFN_##fname s##fname;
+#define VK_EXTENSION_FUNCTION( fname ) PFN_##fname s##fname = nullptr;
 VK_INSTANCE_DEBUG_UTILS_FUNCTION_LIST
 VK_DEVICE_FUNCTION_LIST
 VK_DEVICE_DEBUG_UTILS_FUNCTION_LIST
@@ -53,9 +53,8 @@ void RTGL1::InitDeviceExtensionFunctions( VkDevice device )
 
 void RTGL1::InitDeviceExtensionFunctions_DebugUtils( VkDevice device )
 {
-#define VK_EXTENSION_FUNCTION( fname )                               \
-    s##fname = ( PFN_##fname )vkGetDeviceProcAddr( device, #fname ); \
-    assert( s##fname != nullptr );
+#define VK_EXTENSION_FUNCTION( fname ) \
+    s##fname = ( PFN_##fname )vkGetDeviceProcAddr( device, #fname );
 
     VK_DEVICE_DEBUG_UTILS_FUNCTION_LIST
 #undef VK_EXTENSION_FUNCTION
@@ -63,16 +62,48 @@ void RTGL1::InitDeviceExtensionFunctions_DebugUtils( VkDevice device )
 
 void RTGL1::AddDebugName( VkDevice device, uint64_t obj, VkObjectType type, const char* pName )
 {
-    // Do not call un-enabled debug utils function pointers
-    return;
+    if( svkSetDebugUtilsObjectNameEXT == nullptr || pName == nullptr || obj == 0 )
+    {
+        return;
+    }
+
+    VkDebugUtilsObjectNameInfoEXT nameInfo = {
+        .sType        = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+        .objectType   = type,
+        .objectHandle = obj,
+        .pObjectName  = pName,
+    };
+
+    VkResult r = svkSetDebugUtilsObjectNameEXT( device, &nameInfo );
+    VK_CHECKERROR( r );
 }
 
 void RTGL1::BeginCmdLabel( VkCommandBuffer cmd, const char* pName, const float pColor[ 4 ] )
 {
-    return;
+    if( svkCmdBeginDebugUtilsLabelEXT == nullptr || pName == nullptr )
+    {
+        return;
+    }
+
+    VkDebugUtilsLabelEXT labelInfo = {
+        .sType      = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT,
+        .pLabelName = pName,
+    };
+
+    if( pColor != nullptr )
+    {
+        memcpy( labelInfo.color, pColor, sizeof( float ) * 4 );
+    }
+
+    svkCmdBeginDebugUtilsLabelEXT( cmd, &labelInfo );
 }
 
 void RTGL1::EndCmdLabel( VkCommandBuffer cmd )
 {
-    return;
+    if( svkCmdEndDebugUtilsLabelEXT == nullptr )
+    {
+        return;
+    }
+
+    svkCmdEndDebugUtilsLabelEXT( cmd );
 }

@@ -20,6 +20,7 @@
 
 #include "VulkanDevice.h"
 
+#include "CmdLabel.h"
 #include "Matrix.h"
 #include "RenderResolutionHelper.h"
 #include "RgException.h"
@@ -712,6 +713,7 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
 
         if( IUpscaler* activeUpscaler = GetActiveUpscaler() )
         {
+            CmdLabel label( cmd, "Upscaler" );
             accum = activeUpscaler->Apply( cmd,
                                            frameIndex,
                                            framebuffers,
@@ -724,8 +726,11 @@ void RTGL1::VulkanDevice::Render( VkCommandBuffer cmd, const RgDrawFrameInfo& dr
                                            resetUpscaler );
         }
 
-        accum = framebuffers->BlitForEffects(
-            cmd, frameIndex, accum, renderResolution.GetBlitFilter(), params.pPixelizedRenderSize );
+        {
+            CmdLabel label( cmd, "Blit for effects" );
+            accum = framebuffers->BlitForEffects(
+                cmd, frameIndex, accum, renderResolution.GetBlitFilter(), params.pPixelizedRenderSize );
+        }
     }
 
 
@@ -1082,6 +1087,10 @@ void RTGL1::VulkanDevice::DrawFrame( const RgDrawFrameInfo* pOriginalInfo )
         Render( cmd, info );
         renderedFrame = true;
     }
+    else
+    {
+        EndCmdLabel( cmd );
+    }
 
     EndFrame( cmd );
     currentFrameState.OnEndFrame();
@@ -1434,6 +1443,19 @@ void RTGL1::VulkanDevice::UploadPolygonalLight( const RgPolygonalLightUploadInfo
 
     // TODO: remove! add to extras or assume only metric space
     const_cast< RgPolygonalLightUploadInfo* >( pInfo )->intensity =
+        Utils::IntensityFromNonMetric( pInfo->intensity, sceneImportExport->GetWorldScale() );
+
+    UploadLight( pInfo );
+}
+
+void RTGL1::VulkanDevice::UploadCapsuleLight( const RgCapsuleLightUploadInfo* pInfo )
+{
+    if( pInfo == nullptr )
+    {
+        throw RgException( RG_RESULT_WRONG_FUNCTION_ARGUMENT, "Argument is null" );
+    }
+
+    const_cast< RgCapsuleLightUploadInfo* >( pInfo )->intensity =
         Utils::IntensityFromNonMetric( pInfo->intensity, sceneImportExport->GetWorldScale() );
 
     UploadLight( pInfo );

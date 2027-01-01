@@ -159,11 +159,12 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
     oneOverSourcePdf = pdfMix > 1e-5 ? min(1.0 / pdfMix, 30.0) : 0.0;
 
     vec3 emis;
+    const float firstBounceMipBias = mix(1.0, 4.0, surf.roughness);
     const Surface hitSurf = traceBounce(surf.position + surf.normal * 0.01, 
                                         surf.roughness, 
                                         surf.instCustomIndex, 
                                         bounceDir, 
-                                        FIRST_BOUNCE_MIP_BIAS,
+                                        firstBounceMipBias,
                                         emis);
     emis *= globalUniform.emissionMapBoost;
 

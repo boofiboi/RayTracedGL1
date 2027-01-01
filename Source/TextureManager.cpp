@@ -28,6 +28,7 @@
 
 #include "Generated/ShaderCommonC.h"
 
+#include <cmath>
 #include <numeric>
 
 using namespace RTGL1;
@@ -62,6 +63,101 @@ bool ContainsTextures( const MaterialTextures& m )
         }
     }
     return false;
+}
+
+RgFloat3D ComputeRepresentativeColorFromRGBA8( const uint8_t* pixels,
+                                               uint32_t       width,
+                                               uint32_t       height,
+                                               bool           isSrgb )
+{
+    if( !pixels || width == 0 || height == 0 )
+    {
+        return { 1.0f, 1.0f, 1.0f };
+    }
+
+    const uint32_t stepX = std::max( 1u, width / 64u );
+    const uint32_t stepY = std::max( 1u, height / 64u );
+
+    double sumR = 0.0;
+    double sumG = 0.0;
+    double sumB = 0.0;
+    double sumW = 0.0;
+
+    for( uint32_t y = 0; y < height; y += stepY )
+    {
+        for( uint32_t x = 0; x < width; x += stepX )
+        {
+            const uint8_t* px = pixels + ( size_t( y ) * width + x ) * 4;
+            const float    a  = px[ 3 ] / 255.0f;
+            float          r  = px[ 0 ] / 255.0f;
+            float          g  = px[ 1 ] / 255.0f;
+            float          b  = px[ 2 ] / 255.0f;
+            if( isSrgb )
+            {
+                r = std::pow( r, 2.2f );
+                g = std::pow( g, 2.2f );
+                b = std::pow( b, 2.2f );
+            }
+            r *= a;
+            g *= a;
+            b *= a;
+
+            const float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            sumR += double( r ) * lum;
+            sumG += double( g ) * lum;
+            sumB += double( b ) * lum;
+            sumW += double( lum );
+        }
+    }
+
+    if( sumW <= 1e-5 )
+    {
+        return { 0.0f, 0.0f, 0.0f };
+    }
+
+    return {
+        float( sumR / sumW ),
+        float( sumG / sumW ),
+        float( sumB / sumW ),
+    };
+}
+
+RgFloat3D ComputeMaterialRepresentativeColor( std::span< TextureOverrides > ovrd,
+                                            const void*                   fallbackPixels,
+                                            RgExtent2D                    fallbackSize )
+{
+    const uint32_t indices[] = {
+        TEXTURE_EMISSIVE_INDEX,
+        TEXTURE_ALBEDO_ALPHA_INDEX,
+    };
+
+    for( uint32_t idx : indices )
+    {
+        if( ovrd[ idx ].result )
+        {
+            const auto& res = *ovrd[ idx ].result;
+            if( res.pData && ( res.format == VK_FORMAT_R8G8B8A8_SRGB ||
+                               res.format == VK_FORMAT_R8G8B8A8_UNORM ) )
+            {
+                return ComputeRepresentativeColorFromRGBA8(
+                    res.pData,
+                    res.baseSize.width,
+                    res.baseSize.height,
+                    res.format == VK_FORMAT_R8G8B8A8_SRGB );
+            }
+        }
+    }
+
+    if( fallbackPixels && fallbackSize.width > 0 && fallbackSize.height > 0 )
+    {
+        return ComputeRepresentativeColorFromRGBA8(
+            static_cast< const uint8_t* >( fallbackPixels ),
+            fallbackSize.width,
+            fallbackSize.height,
+            true );
+    }
+
+    return { 1.0f, 1.0f, 1.0f };
 }
 
 auto FindEmptySlot( std::vector< Texture >& textures )
@@ -561,7 +657,7 @@ bool TextureManager::TryCreateMaterial( VkCommandBuffer              cmd,
     static_assert( TEXTURE_OCCLUSION_ROUGHNESS_METALLIC_INDEX == 1 );
 
 
-    MakeMaterial( cmd, frameIndex, info.pTextureName, ovrd, samplers, swizzlings );
+    MakeMaterial( cmd, frameIndex, info.pTextureName, ovrd, samplers, swizzlings, info.pPixels, info.size );
     return true;
 }
 
@@ -570,7 +666,9 @@ void TextureManager::MakeMaterial( VkCommandBuffer                              
                                    std::string_view                                 materialName,
                                    std::span< TextureOverrides >                    ovrd,
                                    std::span< SamplerManager::Handle >              samplers,
-                                   std::span< std::optional< RgTextureSwizzling > > swizzlings )
+                                   std::span< std::optional< RgTextureSwizzling > > swizzlings,
+                                   const void*                                      fallbackPixels,
+                                   RgExtent2D                                       fallbackSize )
 {
     assert( ovrd.size() == TEXTURES_PER_MATERIAL_COUNT );
     assert( samplers.size() == TEXTURES_PER_MATERIAL_COUNT );
@@ -593,11 +691,14 @@ void TextureManager::MakeMaterial( VkCommandBuffer                              
                                                  FindEmptySlot( textures ) );
     }
 
+    RgFloat3D repColor = ComputeMaterialRepresentativeColor( ovrd, fallbackPixels, fallbackSize );
+
     InsertMaterial( frameIndex,
                     materialName,
                     Material{
-                        .textures     = mtextures,
-                        .isUpdateable = isUpdateable,
+                        .textures            = mtextures,
+                        .representativeColor = repColor,
+                        .isUpdateable        = isUpdateable,
                     } );
 }
 
@@ -838,17 +939,17 @@ void TextureManager::AddToBeDestroyed( uint32_t frameIndex, Texture& texture )
     texture = {};
 }
 
-MaterialTextures TextureManager::GetMaterialTextures( const char* materialName ) const
+const TextureManager::Material* TextureManager::FindMaterial( const char* materialName ) const
 {
     if( Utils::IsCstrEmpty( materialName ) )
     {
-        return EmptyMaterialTextures;
+        return nullptr;
     }
 
     auto it = materials.find( materialName );
     if( it != materials.end() )
     {
-        return it->second.textures;
+        return &it->second;
     }
 
     std::string nameStr( materialName );
@@ -857,7 +958,7 @@ MaterialTextures TextureManager::GetMaterialTextures( const char* materialName )
     it = materials.find( nameStr );
     if( it != materials.end() )
     {
-        return it->second.textures;
+        return &it->second;
     }
 
     if( nameStr.starts_with( "#maps/" ) )
@@ -865,7 +966,7 @@ MaterialTextures TextureManager::GetMaterialTextures( const char* materialName )
         it = materials.find( nameStr.substr( 6 ) );
         if( it != materials.end() )
         {
-            return it->second.textures;
+            return &it->second;
         }
     }
     else
@@ -873,7 +974,7 @@ MaterialTextures TextureManager::GetMaterialTextures( const char* materialName )
         it = materials.find( "#maps/" + nameStr );
         if( it != materials.end() )
         {
-            return it->second.textures;
+            return &it->second;
         }
     }
 
@@ -884,12 +985,12 @@ MaterialTextures TextureManager::GetMaterialTextures( const char* materialName )
         it = materials.find( sub );
         if( it != materials.end() )
         {
-            return it->second.textures;
+            return &it->second;
         }
         it = materials.find( "#maps/" + sub );
         if( it != materials.end() )
         {
-            return it->second.textures;
+            return &it->second;
         }
     }
 
@@ -905,11 +1006,29 @@ MaterialTextures TextureManager::GetMaterialTextures( const char* materialName )
         if( isCaseInsensitiveEqual( matName, materialName ) ||
             isCaseInsensitiveEqual( matName, nameStr ) )
         {
-            return mat.textures;
+            return &mat;
         }
     }
 
+    return nullptr;
+}
+
+MaterialTextures TextureManager::GetMaterialTextures( const char* materialName ) const
+{
+    if( const Material* mat = FindMaterial( materialName ) )
+    {
+        return mat->textures;
+    }
     return EmptyMaterialTextures;
+}
+
+RgFloat3D TextureManager::GetMaterialRepresentativeColor( const char* materialName ) const
+{
+    if( const Material* mat = FindMaterial( materialName ) )
+    {
+        return mat->representativeColor;
+    }
+    return { 1.0f, 1.0f, 1.0f };
 }
 
 VkDescriptorSet TextureManager::GetDescSet( uint32_t frameIndex ) const

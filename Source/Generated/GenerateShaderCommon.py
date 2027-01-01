@@ -416,6 +416,7 @@ CONST = {
     "LIGHT_TYPE_SPHERE"                     : 2,
     "LIGHT_TYPE_TRIANGLE"                   : 3,
     "LIGHT_TYPE_SPOT"                       : 4,
+    "LIGHT_TYPE_CAPSULE"                    : 5,
 
     "LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET"  : 0,
     "LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET"     : 1,

@@ -32,13 +32,16 @@
 namespace RTGL1
 {
 
+class TextureManager;
 struct ShLightEncoded;
 struct ShGlobalUniform;
 
 class LightManager
 {
 public:
-    LightManager( VkDevice device, std::shared_ptr< MemoryAllocator >& allocator );
+    LightManager( VkDevice                            device,
+                  std::shared_ptr< MemoryAllocator >& allocator,
+                  std::shared_ptr< TextureManager >   textureManager );
     ~LightManager();
 
     LightManager( const LightManager& other )                = delete;
@@ -60,6 +63,7 @@ public:
     void Add( uint32_t frameIndex, const RgPolygonalLightUploadInfo& info );
     void Add( uint32_t frameIndex, const RgDirectionalLightUploadInfo& info );
     void Add( uint32_t frameIndex, const RgSpotLightUploadInfo& info );
+    void Add( uint32_t frameIndex, const RgCapsuleLightUploadInfo& info );
 
     void SubmitForFrame( VkCommandBuffer cmd, uint32_t frameIndex );
     void FillChangedLights( ShGlobalUniform* gu, uint32_t frameIndex ) const;
@@ -92,7 +96,8 @@ private:
     void UpdateDescriptors( uint32_t frameIndex );
 
 private:
-    VkDevice device;
+    VkDevice                          device;
+    std::shared_ptr< TextureManager > textureManager;
 
     std::shared_ptr< AutoBuffer > lightsBuffer;
     Buffer                        lightsBuffer_Prev;

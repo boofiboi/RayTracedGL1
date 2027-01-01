@@ -95,6 +95,7 @@ public:
     auto GetDirtMaskTextureIndex() const -> uint32_t;
 
     auto GetMaterialTextures( const char* materialName ) const -> MaterialTextures;
+    auto GetMaterialRepresentativeColor( const char* materialName ) const -> RgFloat3D;
 
     auto GetTexturesForLayers( const RgMeshPrimitiveInfo& primitive ) const
         -> std::array< MaterialTextures, 4 >;
@@ -124,8 +125,11 @@ private:
     struct Material
     {
         MaterialTextures textures;
+        RgFloat3D        representativeColor;
         bool             isUpdateable;
     };
+
+    const Material* FindMaterial( const char* materialName ) const;
 
 private:
     void     CreateEmptyTexture( VkCommandBuffer cmd, uint32_t frameIndex );
@@ -141,7 +145,9 @@ private:
                        std::string_view                                 materialName,
                        std::span< TextureOverrides >                    ovrd,
                        std::span< SamplerManager::Handle >              samplers,
-                       std::span< std::optional< RgTextureSwizzling > > swizzlings );
+                       std::span< std::optional< RgTextureSwizzling > > swizzlings,
+                       const void*                                      fallbackPixels = nullptr,
+                       RgExtent2D                                       fallbackSize   = {} );
 
     uint32_t PrepareTexture( VkCommandBuffer                                 cmd,
                              uint32_t                                        frameIndex,

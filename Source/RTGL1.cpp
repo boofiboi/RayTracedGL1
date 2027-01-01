@@ -237,6 +237,11 @@ RgResult rgUploadPolygonalLight( RgInstance instance, const RgPolygonalLightUplo
     return Call( instance, &RTGL1::VulkanDevice::UploadPolygonalLight, pInfo );
 }
 
+RgResult rgUploadCapsuleLight( RgInstance instance, const RgCapsuleLightUploadInfo* pInfo )
+{
+    return Call( instance, &RTGL1::VulkanDevice::UploadCapsuleLight, pInfo );
+}
+
 RgResult rgProvideOriginalTexture( RgInstance instance, const RgOriginalTextureInfo* pInfo )
 {
     return Call( instance, &RTGL1::VulkanDevice::ProvideOriginalTexture, pInfo );

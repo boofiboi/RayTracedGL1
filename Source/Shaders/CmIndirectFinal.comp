@@ -18,8 +18,8 @@ layout( local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X,
 #define TEMPORAL_SAMPLES_INDIR    1
 #define TEMPORAL_RADIUS_INDIR_MAX 2.0
 
-#define SPATIAL_SAMPLES_INDIR 8
-#define SPATIAL_RADIUS_INDIR  mix( 8.0, 32.0, clamp( globalUniform.renderHeight / 1080.0, 0.0, 1.0 ) )
+#define SPATIAL_SAMPLES_INDIR 4
+#define SPATIAL_RADIUS_INDIR  mix( 6.0, 16.0, clamp( globalUniform.renderHeight / 1080.0, 0.0, 1.0 ) )
 
 float getDiffuseWeight( float roughness )
 {
@@ -146,15 +146,18 @@ void main()
         {
             const ivec2 maxReg = ivec2( int( globalUniform.renderWidth ) - 1, int( globalUniform.renderHeight ) - 1 );
             const ivec2 regPp = clamp( getRegularPixFromCheckerboardPix( pp ), ivec2( 0 ), maxReg );
-            prevConf = texelFetch( framebufNrdConfidenceRaw_Sampler, regPp, 0 ).r;
             if( globalUniform.frameId > 1 )
             {
-                prevConf = min( prevConf, texelFetch( framebufNrdConfHistory_Prev_Sampler, regPp, 0 ).r );
+                prevConf = texelFetch( framebufNrdConfHistory_Prev_Sampler, regPp, 0 ).r;
             }
-            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
-            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( -1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
-            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, 1 ), ivec2( 0 ), maxReg ), 0 ).r );
-            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, -1 ), ivec2( 0 ), maxReg ), 0 ).r );
+            if( globalUniform.changedLightCountCur != 0 || globalUniform.changedLightCountPrev != 0 )
+            {
+                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, regPp, 0 ).r );
+                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
+                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( -1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
+                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, 1 ), ivec2( 0 ), maxReg ), 0 ).r );
+                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, -1 ), ivec2( 0 ), maxReg ), 0 ).r );
+            }
         }
         normalizeReservoirIndirect( temporal, prevConf < 0.5 ? 2 : 20 );
 
@@ -191,17 +194,24 @@ void main()
 
             float          qOneOverSourcePdf;
             SampleIndirect qSample = restirIndirect_LoadInitialSample( pp, qOneOverSourcePdf );
-            float          qTargetPdf = targetPdfForIndirectSample( surf, qSample );
-            ReservoirIndirect reservoir_q = emptyReservoirIndirect();
-            updateReservoirIndirect( reservoir_q, qSample, qTargetPdf, qOneOverSourcePdf, 0.5 );
+            if( qOneOverSourcePdf <= 0.0 )
+            {
+                continue;
+            }
+
+            float qTargetPdf = targetPdfForIndirectSample( surf, qSample );
+            if( qTargetPdf <= 0.0 )
+            {
+                continue;
+            }
 
             float oneOverJacobian;
             {
                 const vec3 x1_r = surf.position;
                 const vec3 x1_q = texelFetch( framebufSurfacePosition_Sampler, pp, 0 ).xyz;
 
-                const vec3 x2_q = reservoir_q.selected.position;
-                const vec3 n2_q = reservoir_q.selected.normal;
+                const vec3 x2_q = qSample.position;
+                const vec3 n2_q = qSample.normal;
 
                 const DirectionAndLength phi_r = calcDirectionAndLengthSafe( x2_q, x1_r );
                 const DirectionAndLength phi_q = calcDirectionAndLengthSafe( x2_q, x1_q );
@@ -215,16 +225,13 @@ void main()
 #endif
             }
 
-            float targetPdf_curSurf =
-                targetPdfForIndirectSample( surf, reservoir_q.selected ) * oneOverJacobian;
-
+            float targetPdf_curSurf = qTargetPdf * oneOverJacobian;
             float rnd = rnd16( seed, salt++ );
-            updateCombinedReservoirIndirect_newSurf(
-                combined, reservoir_q, targetPdf_curSurf, rnd );
+            updateReservoirIndirect( combined, qSample, targetPdf_curSurf, qOneOverSourcePdf, rnd );
 
             if( targetPdf_curSurf > 0.0 )
             {
-                nobiasM += reservoir_q.M;
+                nobiasM += 1;
             }
         }
 

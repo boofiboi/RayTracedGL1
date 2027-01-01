@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include "Generated/ShaderCommonC.h"
 #include "CmdLabel.h"
 #include "LightManager.h"
@@ -16,6 +17,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
                            VkDevice _device,
                            VkPhysicalDevice _physDevice,
                            uint32_t _graphicsQueueFamilyIndex,
+                           std::shared_ptr< MemoryAllocator > _allocator,
                            std::shared_ptr< Framebuffers > _framebuffers,
                            const ShaderManager& _shaderManager,
                            const GlobalUniform& _uniform,
@@ -25,6 +27,11 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     , physDevice( _physDevice )
     , queueFamilyIndex( _graphicsQueueFamilyIndex )
     , framebuffers( std::move( _framebuffers ) )
+    , glassPresenceMapped{}
+    , glassPresenceDescSetLayout( VK_NULL_HANDLE )
+    , glassPresenceDescPool( VK_NULL_HANDLE )
+    , glassPresenceDescSets{}
+    , glassActiveCountdown( 0 )
     , pipelineLayout( VK_NULL_HANDLE )
     , prepassPipeline( VK_NULL_HANDLE )
     , postprocessPipeline( VK_NULL_HANDLE )
@@ -46,6 +53,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     , nrdInitialized( false )
     , needsClearAndRestart( true )
     , prevHasSun( false )
+    , prevGlassEnabled( false )
 #endif
 {
 #ifdef RG_USE_NVIDIA_NRD
@@ -164,10 +172,13 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     sigmaSettings.maxStabilizedFrameNum = 5;
 #endif
 
+    CreateGlassPresenceResources( *_allocator );
+
     VkDescriptorSetLayout setLayouts[] = {
         framebuffers->GetDescSetLayout(),
         _uniform.GetDescSetLayout(),
         _lightManager.GetDescSetLayout(),
+        glassPresenceDescSetLayout,
     };
 
     CreatePipelineLayout( setLayouts, static_cast< uint32_t >( std::size( setLayouts ) ) );
@@ -180,12 +191,15 @@ RTGL1::Denoiser::~Denoiser()
     if( nrdInitialized )
     {
         nrdIntegration.Destroy();
+        nrdIntegrationIndir.Destroy();
+        nrdIntegrationGlass.Destroy();
         nrdInitialized = false;
     }
 #endif
 
     vkDestroyPipelineLayout( device, pipelineLayout, nullptr );
     DestroyPipelines();
+    DestroyGlassPresenceResources();
 }
 
 void RTGL1::Denoiser::SetMethod( NrdDenoiserMethod method )
@@ -302,35 +316,6 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
     renderWidth = width;
     renderHeight = height;
 
-    nrd::IntegrationCreationDesc integrationDesc = {};
-    constexpr const char nrdName[] = "RayTracedGL1_NRD";
-    static_assert( sizeof( nrdName ) <= sizeof( integrationDesc.name ) );
-    for( size_t i = 0; i < sizeof( nrdName ); ++i )
-    {
-        integrationDesc.name[ i ] = nrdName[ i ];
-    }
-    integrationDesc.resourceWidth = static_cast< uint16_t >( width );
-    integrationDesc.resourceHeight = static_cast< uint16_t >( height );
-    integrationDesc.queuedFrameNum = MAX_FRAMES_IN_FLIGHT;
-    integrationDesc.enableWholeLifetimeDescriptorCaching = true;
-
-    const nrd::DenoiserDesc denoiserDescs[] = {
-        { 0,
-          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR_SH
-                                                     : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR_SH },
-        { 1, nrd::Denoiser::SIGMA_SHADOW },
-        { 2,
-          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE
-                                                     : nrd::Denoiser::RELAX_DIFFUSE },
-        { 3,
-          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE
-                                                     : nrd::Denoiser::RELAX_DIFFUSE },
-    };
-
-    nrd::InstanceCreationDesc instanceDesc = {};
-    instanceDesc.denoisers = denoiserDescs;
-    instanceDesc.denoisersNum = static_cast< uint32_t >( std::size( denoiserDescs ) );
-
     nri::QueueFamilyVKDesc queueFamily = {
         .queueNum = 1,
         .queueType = nri::QueueType::GRAPHICS,
@@ -379,16 +364,58 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
     devDesc.vkExtensions.deviceExtensions = devExtensions;
     devDesc.vkExtensions.deviceExtensionNum = static_cast< uint32_t >( std::size( devExtensions ) );
 
-    nrd::Result res = nrdIntegration.RecreateVK( integrationDesc, instanceDesc, devDesc );
-    if( res == nrd::Result::SUCCESS )
+    auto recreateOne = [ & ]( nrd::Integration& integ, const char* name, std::span< const nrd::DenoiserDesc > descs ) {
+        nrd::IntegrationCreationDesc integrationDesc = {};
+        const size_t nameLen = std::min( std::strlen( name ) + 1, sizeof( integrationDesc.name ) );
+        std::memcpy( integrationDesc.name, name, nameLen );
+        integrationDesc.name[ sizeof( integrationDesc.name ) - 1 ] = '\0';
+        integrationDesc.resourceWidth = static_cast< uint16_t >( width );
+        integrationDesc.resourceHeight = static_cast< uint16_t >( height );
+        integrationDesc.queuedFrameNum = MAX_FRAMES_IN_FLIGHT;
+        integrationDesc.enableWholeLifetimeDescriptorCaching = true;
+
+        nrd::InstanceCreationDesc instanceDesc = {};
+        instanceDesc.denoisers = descs.data();
+        instanceDesc.denoisersNum = static_cast< uint32_t >( descs.size() );
+
+        return integ.RecreateVK( integrationDesc, instanceDesc, devDesc );
+    };
+
+    const nrd::DenoiserDesc primaryDescs[] = {
+        { 0,
+          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR_SH
+                                                     : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR_SH },
+        { 1, nrd::Denoiser::SIGMA_SHADOW },
+    };
+    const nrd::DenoiserDesc indirDescs[] = {
+        { 3,
+          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE
+                                                     : nrd::Denoiser::RELAX_DIFFUSE },
+    };
+    const nrd::DenoiserDesc glassDescs[] = {
+        { 2,
+          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE
+                                                     : nrd::Denoiser::RELAX_DIFFUSE },
+    };
+
+    nrd::Result resPrimary = recreateOne( nrdIntegration, "RayTracedGL1_NRD", primaryDescs );
+    nrd::Result resIndir   = recreateOne( nrdIntegrationIndir, "RayTracedGL1_NRD_Indir", indirDescs );
+    nrd::Result resGlass   = recreateOne( nrdIntegrationGlass, "RayTracedGL1_NRD_Glass", glassDescs );
+
+    if( resPrimary == nrd::Result::SUCCESS && resIndir == nrd::Result::SUCCESS &&
+        resGlass == nrd::Result::SUCCESS )
     {
         nrdInitialized = true;
         initializedMethod = currentMethod;
         needsClearAndRestart = true;
         prevHasSun = false;
+        prevGlassEnabled = false;
     }
     else
     {
+        nrdIntegration.Destroy();
+        nrdIntegrationIndir.Destroy();
+        nrdIntegrationGlass.Destroy();
         nrdInitialized = false;
     }
 #endif
@@ -419,6 +446,23 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         return;
     }
 
+    bool hadGlass = false;
+    if( glassPresenceMapped[ frameIndex ] != nullptr )
+    {
+        hadGlass = ( *glassPresenceMapped[ frameIndex ] != 0u );
+        *glassPresenceMapped[ frameIndex ] = 0u;
+    }
+    if( hadGlass )
+    {
+        glassActiveCountdown = MAX_FRAMES_IN_FLIGHT + 4u;
+    }
+    else if( glassActiveCountdown > 0u )
+    {
+        glassActiveCountdown--;
+    }
+    const bool runGlassNrd =
+        ( uniform->GetData()->reflectRefractMaxDepth > 0 ) && ( glassActiveCountdown > 0u );
+
     uint32_t denoiserType = ( currentMethod == NrdDenoiserMethod::Reblur ) ? 0 : 1;
     const uint32_t activeMaxAccum =
         currentMethod == NrdDenoiserMethod::Reblur ? reblurSettings.maxAccumulatedFrameNum
@@ -427,9 +471,11 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
     {
         uint32_t denoiserType;
         float confRecoveryStep;
+        uint32_t glassDenoised;
     } pushData = {
         denoiserType,
         1.0f / static_cast< float >( std::max( activeMaxAccum, 1u ) ),
+        runGlassNrd ? 1u : 0u,
     };
 
     {
@@ -479,6 +525,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             framebuffers->GetDescSet( frameIndex ),
             uniform->GetDescSet( frameIndex ),
             lightManager.GetDescSet( frameIndex ),
+            glassPresenceDescSets[ frameIndex ],
         };
 
         vkCmdBindDescriptorSets( cmd,
@@ -538,6 +585,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         framebuffers->BarrierMultiple( cmd, frameIndex, nrdInBarriers );
 
         nrdIntegration.NewFrame();
+        nrdIntegrationIndir.NewFrame();
+        nrdIntegrationGlass.NewFrame();
 
         nrd::CommonSettings commonSettings = {};
         memcpy( commonSettings.viewToClipMatrix, uniform->GetData()->projection, sizeof( float ) * 16 );
@@ -657,22 +706,26 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             .queueType = nri::QueueType::GRAPHICS,
         };
 
-        const nrd::Identifier denoiserIds[] = { 0, 1 };
-        nrdIntegration.DenoiseVK( denoiserIds, hasSun ? 2 : 1, cbDesc, snapshot );
-        prevHasSun = hasSun;
+        {
+            CmdLabel primaryLabel( cmd, "NRD Primary" );
+            const nrd::Identifier denoiserIds[] = { 0, 1 };
+            nrdIntegration.DenoiseVK( denoiserIds, hasSun ? 2 : 1, cbDesc, snapshot );
+            prevHasSun = hasSun;
+        }
 
         {
+            CmdLabel indirLabel( cmd, "NRD Indirect" );
             nrd::CommonSettings indirCommonSettings = commonSettings;
             indirCommonSettings.enableValidation = false;
-            nrdIntegration.SetCommonSettings( indirCommonSettings );
+            nrdIntegrationIndir.SetCommonSettings( indirCommonSettings );
 
             if( currentMethod == NrdDenoiserMethod::Reblur )
             {
-                nrdIntegration.SetDenoiserSettings( 3, &indirReblurSettings );
+                nrdIntegrationIndir.SetDenoiserSettings( 3, &indirReblurSettings );
             }
             else
             {
-                nrdIntegration.SetDenoiserSettings( 3, &indirRelaxSettings );
+                nrdIntegrationIndir.SetDenoiserSettings( 3, &indirRelaxSettings );
             }
 
             nrd::ResourceSnapshot indirSnapshot = {};
@@ -699,23 +752,28 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             indirSnapshot.restoreInitialState = true;
 
             const nrd::Identifier indirDenoiserIds[] = { 3 };
-            nrdIntegration.DenoiseVK( indirDenoiserIds, 1, cbDesc, indirSnapshot );
+            nrdIntegrationIndir.DenoiseVK( indirDenoiserIds, 1, cbDesc, indirSnapshot );
         }
 
-        if( uniform->GetData()->reflectRefractMaxDepth > 0 )
+        if( runGlassNrd )
         {
+            CmdLabel glassLabel( cmd, "NRD Glass" );
             nrd::CommonSettings glassCommonSettings = commonSettings;
             glassCommonSettings.isHistoryConfidenceAvailable = false;
             glassCommonSettings.enableValidation = false;
-            nrdIntegration.SetCommonSettings( glassCommonSettings );
+            if( !prevGlassEnabled && glassCommonSettings.accumulationMode == nrd::AccumulationMode::CONTINUE )
+            {
+                glassCommonSettings.accumulationMode = nrd::AccumulationMode::RESTART;
+            }
+            nrdIntegrationGlass.SetCommonSettings( glassCommonSettings );
 
             if( currentMethod == NrdDenoiserMethod::Reblur )
             {
-                nrdIntegration.SetDenoiserSettings( 2, &glassReflReblurSettings );
+                nrdIntegrationGlass.SetDenoiserSettings( 2, &glassReflReblurSettings );
             }
             else
             {
-                nrdIntegration.SetDenoiserSettings( 2, &glassReflRelaxSettings );
+                nrdIntegrationGlass.SetDenoiserSettings( 2, &glassReflRelaxSettings );
             }
 
             nrd::ResourceSnapshot glassSnapshot = {};
@@ -738,7 +796,12 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             glassSnapshot.restoreInitialState = true;
 
             const nrd::Identifier glassDenoiserIds[] = { 2 };
-            nrdIntegration.DenoiseVK( glassDenoiserIds, 1, cbDesc, glassSnapshot );
+            nrdIntegrationGlass.DenoiseVK( glassDenoiserIds, 1, cbDesc, glassSnapshot );
+            prevGlassEnabled = true;
+        }
+        else
+        {
+            prevGlassEnabled = false;
         }
     }
 
@@ -759,6 +822,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_METALLIC_ROUGHNESS,
             FI::FB_IMAGE_INDEX_THROUGHPUT,
             FI::FB_IMAGE_INDEX_GLASS_REFLECTION,
+            FI::FB_IMAGE_INDEX_GLASS_REFL_RADIANCE,
             FI::FB_IMAGE_INDEX_GLASS_REFL_WEIGHT,
             FI::FB_IMAGE_INDEX_NRD_GLASS_REFL_OUT,
             FI::FB_IMAGE_INDEX_IS_SKY,
@@ -772,6 +836,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             framebuffers->GetDescSet( frameIndex ),
             uniform->GetDescSet( frameIndex ),
             lightManager.GetDescSet( frameIndex ),
+            glassPresenceDescSets[ frameIndex ],
         };
 
         vkCmdBindDescriptorSets( cmd,
@@ -819,6 +884,8 @@ void RTGL1::Denoiser::OnFramebuffersPreDestroy()
     if( nrdInitialized )
     {
         nrdIntegration.DestroyCachedDescriptors();
+        nrdIntegrationIndir.DestroyCachedDescriptors();
+        nrdIntegrationGlass.DestroyCachedDescriptors();
     }
 #endif
 }
@@ -828,12 +895,114 @@ void RTGL1::Denoiser::OnFramebuffersSizeChange( const ResolutionState& resolutio
     RecreateNrd( resolutionState.renderWidth, resolutionState.renderHeight );
 }
 
+void RTGL1::Denoiser::CreateGlassPresenceResources( MemoryAllocator& allocator )
+{
+    VkDescriptorSetLayoutBinding binding = {
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
+    };
+
+    VkDescriptorSetLayoutCreateInfo layoutInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = &binding,
+    };
+
+    VkResult r = vkCreateDescriptorSetLayout( device, &layoutInfo, nullptr, &glassPresenceDescSetLayout );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device, glassPresenceDescSetLayout, VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, "NRD Glass Presence desc set layout" );
+
+    VkDescriptorPoolSize poolSize = {
+        .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        .descriptorCount = MAX_FRAMES_IN_FLIGHT,
+    };
+
+    VkDescriptorPoolCreateInfo poolInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = MAX_FRAMES_IN_FLIGHT,
+        .poolSizeCount = 1,
+        .pPoolSizes = &poolSize,
+    };
+
+    r = vkCreateDescriptorPool( device, &poolInfo, nullptr, &glassPresenceDescPool );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device, glassPresenceDescPool, VK_OBJECT_TYPE_DESCRIPTOR_POOL, "NRD Glass Presence desc pool" );
+
+    VkDescriptorSetLayout layouts[ MAX_FRAMES_IN_FLIGHT ];
+    for( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ )
+    {
+        layouts[ i ] = glassPresenceDescSetLayout;
+    }
+
+    VkDescriptorSetAllocateInfo allocInfo = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = glassPresenceDescPool,
+        .descriptorSetCount = MAX_FRAMES_IN_FLIGHT,
+        .pSetLayouts = layouts,
+    };
+
+    r = vkAllocateDescriptorSets( device, &allocInfo, glassPresenceDescSets );
+    VK_CHECKERROR( r );
+
+    for( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ )
+    {
+        glassPresenceBuffers[ i ].Init( allocator,
+                                        sizeof( uint32_t ),
+                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                        "NRD Glass Presence buffer" );
+        glassPresenceMapped[ i ] = static_cast< uint32_t* >( glassPresenceBuffers[ i ].Map() );
+        *glassPresenceMapped[ i ] = 0u;
+
+        VkDescriptorBufferInfo bufInfo = {
+            .buffer = glassPresenceBuffers[ i ].GetBuffer(),
+            .offset = 0,
+            .range = sizeof( uint32_t ),
+        };
+
+        VkWriteDescriptorSet write = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = glassPresenceDescSets[ i ],
+            .dstBinding = 0,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            .pBufferInfo = &bufInfo,
+        };
+
+        vkUpdateDescriptorSets( device, 1, &write, 0, nullptr );
+    }
+}
+
+void RTGL1::Denoiser::DestroyGlassPresenceResources()
+{
+    for( uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++ )
+    {
+        glassPresenceBuffers[ i ].TryUnmap();
+        glassPresenceBuffers[ i ].Destroy();
+        glassPresenceMapped[ i ] = nullptr;
+    }
+    if( glassPresenceDescPool != VK_NULL_HANDLE )
+    {
+        vkDestroyDescriptorPool( device, glassPresenceDescPool, nullptr );
+        glassPresenceDescPool = VK_NULL_HANDLE;
+    }
+    if( glassPresenceDescSetLayout != VK_NULL_HANDLE )
+    {
+        vkDestroyDescriptorSetLayout( device, glassPresenceDescSetLayout, nullptr );
+        glassPresenceDescSetLayout = VK_NULL_HANDLE;
+    }
+}
+
 void RTGL1::Denoiser::CreatePipelineLayout( VkDescriptorSetLayout* pSetLayouts, uint32_t setLayoutCount )
 {
     VkPushConstantRange pushConst = {
         .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
         .offset = 0,
-        .size = sizeof( uint32_t ) + sizeof( float ),
+        .size = sizeof( uint32_t ) * 2 + sizeof( float ),
     };
 
     VkPipelineLayoutCreateInfo plLayoutInfo = {

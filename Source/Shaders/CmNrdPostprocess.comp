@@ -14,6 +14,7 @@ layout(push_constant) uniform NrdPostprocessPush_BT
 {
     uint denoiserType;
     float confRecoveryStep;
+    uint glassDenoised;
 } push;
 
 vec3 loadDenoisedGlassReflection(const ivec2 pix, uint denoiserType)
@@ -24,9 +25,17 @@ vec3 loadDenoisedGlassReflection(const ivec2 pix, uint denoiserType)
     {
         return raw;
     }
-    vec3 irr = denoiserType == 0
-        ? nrdYCoCgToLinear(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb)
-        : max(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb, vec3(0.0)) / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+    vec3 irr;
+    if (push.glassDenoised == 0u)
+    {
+        irr = max(texelFetch(framebufGlassReflRadiance_Sampler, pix, 0).rgb, vec3(0.0));
+    }
+    else
+    {
+        irr = denoiserType == 0
+            ? nrdYCoCgToLinear(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb)
+            : max(texelFetch(framebufNrdGlassReflOut_Sampler, pix, 0).rgb, vec3(0.0)) / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+    }
     if (any(isnan(irr)) || any(isinf(irr)))
     {
         irr = vec3(0.0);

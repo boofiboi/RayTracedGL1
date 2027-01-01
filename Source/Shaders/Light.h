@@ -53,6 +53,15 @@ struct SpotLight
     float cosAngleOuter;
 };
 
+struct CapsuleLight
+{
+    vec3 start;
+    float radius;
+    vec3 end;
+    float segLength;
+    vec3 color;
+};
+
 DirectionalLight decodeAsDirectionalLight(const ShLightEncoded encoded)
 {
     DirectionalLight l;
@@ -104,6 +113,18 @@ SpotLight decodeAsSpotLight(const ShLightEncoded encoded)
     l.cosAngleInner = encoded.data_2.x;
     l.cosAngleOuter = encoded.data_2.y;
     
+    return l;
+}
+
+CapsuleLight decodeAsCapsuleLight(const ShLightEncoded encoded)
+{
+    CapsuleLight l;
+    l.start = encoded.data_0.xyz;
+    l.radius = encoded.data_0.w;
+    l.end = encoded.data_1.xyz;
+    l.segLength = encoded.data_1.w;
+    l.color = encoded.color;
+
     return l;
 }
 
@@ -213,6 +234,36 @@ float getSpotLightWeight(const SpotLight l, const vec3 cellCenter, float cellRad
         isSphereInFront(l.direction, l.center, cellCenter, cellRadius);
 }
 
+float calcCapsuleSolidAngle(const vec3 start, const vec3 end, float segLen, float radius, const vec3 origin, float minDist, out vec3 axis, out float s0, out float h, out float deltaTheta)
+{
+    vec3 seg = end - start;
+    axis = segLen > 1e-5 ? (seg / segLen) : vec3(0.0, 0.0, 1.0);
+    vec3 startToOrigin = start - origin;
+    s0 = dot(startToOrigin, axis);
+    float s1 = s0 + segLen;
+    vec3 perp = startToOrigin - s0 * axis;
+    h = sqrt(max(dot(perp, perp), max(radius, minDist) * max(radius, minDist)));
+    float theta0 = atan(s0, h);
+    float theta1 = atan(s1, h);
+    deltaTheta = max(theta1 - theta0, 0.0);
+    float tClosest = segLen > 1e-5 ? clamp(-s0 / segLen, 0.0, 1.0) : 0.5;
+    vec3 closest = start + seg * tClosest;
+    float dist = max(length(closest - origin), max(radius, minDist));
+    float dwSeg = (2.0 * radius * deltaTheta) / dist;
+    float dwCap = calcSolidAngleForSphere(radius, dist);
+    return safeSolidAngle(dwSeg + dwCap);
+}
+
+float getCapsuleLightWeight(const CapsuleLight l, const vec3 cellCenter, float cellRadius)
+{
+    vec3 axis;
+    float s0;
+    float h;
+    float deltaTheta;
+    float dw = calcCapsuleSolidAngle(l.start, l.end, l.segLength, l.radius, cellCenter, cellRadius, axis, s0, h, deltaTheta);
+    return getLightColorWeight(l.color) * dw;
+}
+
 
 
 
@@ -296,6 +347,45 @@ LightSample sampleSpotLight(const SpotLight l, const vec3 surfPosition, const ve
     return r;
 }
 
+LightSample sampleCapsuleLight(const CapsuleLight l, const vec3 surfPosition, const vec2 pointRnd)
+{
+    vec3 seg = l.end - l.start;
+    vec3 axis = l.segLength > 1e-5 ? (seg / l.segLength) : vec3(0.0, 0.0, 1.0);
+    vec3 startToSurf = l.start - surfPosition;
+    float s0 = dot(startToSurf, axis);
+    float s1 = s0 + l.segLength;
+    vec3 perp = startToSurf - s0 * axis;
+    float h = sqrt(max(dot(perp, perp), l.radius * l.radius));
+    float theta0 = atan(s0, h);
+    float theta1 = atan(s1, h);
+    float deltaTheta = max(theta1 - theta0, 0.0);
+    float theta = clamp(mix(theta0, theta1, pointRnd.x), -1.5707, 1.5707);
+    float s = h * tan(theta);
+    float t = l.segLength > 1e-5 ? clamp((s - s0) / l.segLength, 0.0, 1.0) : 0.5;
+    vec3 segPoint = l.start + seg * t;
+
+    const DirectionAndLength toPoint = calcDirectionAndLengthSafe(surfPosition, segPoint);
+    vec3 side = cross(axis, toPoint.dir);
+    if (dot(side, side) < 1e-6)
+    {
+        side = getONB(axis)[0];
+    }
+    else
+    {
+        side = normalize(side);
+    }
+
+    LightSample r;
+    r.position = segPoint + side * (l.radius * (pointRnd.y * 2.0 - 1.0));
+    float dist = max(toPoint.len, l.radius);
+    float dwSeg = (2.0 * l.radius * deltaTheta) / dist;
+    float dwCap = calcSolidAngleForSphere(l.radius, dist);
+    r.dw = safeSolidAngle(dwSeg + dwCap);
+    r.color = l.color;
+
+    return r;
+}
+
 
 
 float getLightWeight(const ShLightEncoded encoded, const vec3 cellCenter, float cellRadius)
@@ -306,6 +396,7 @@ float getLightWeight(const ShLightEncoded encoded, const vec3 cellCenter, float 
         case LIGHT_TYPE_SPHERE:         return getSphereLightWeight     (decodeAsSphereLight        (encoded), cellCenter, cellRadius);
         case LIGHT_TYPE_TRIANGLE:       return getTriangleLightWeight   (decodeAsTriangleLight      (encoded), cellCenter, cellRadius);
         case LIGHT_TYPE_SPOT:           return getSpotLightWeight       (decodeAsSpotLight          (encoded), cellCenter, cellRadius);
+        case LIGHT_TYPE_CAPSULE:        return getCapsuleLightWeight    (decodeAsCapsuleLight       (encoded), cellCenter, cellRadius);
         default:                        return 0.0;
     }
 }
@@ -318,6 +409,7 @@ LightSample sampleLight(const ShLightEncoded encoded, const vec3 surfPosition, c
         case LIGHT_TYPE_SPHERE:         return sampleSphereLight        (decodeAsSphereLight        (encoded), surfPosition, pointRnd);
         case LIGHT_TYPE_TRIANGLE:       return sampleTriangleLight      (decodeAsTriangleLight      (encoded), surfPosition, pointRnd);
         case LIGHT_TYPE_SPOT:           return sampleSpotLight          (decodeAsSpotLight          (encoded), surfPosition, pointRnd);
+        case LIGHT_TYPE_CAPSULE:        return sampleCapsuleLight       (decodeAsCapsuleLight       (encoded), surfPosition, pointRnd);
         default:                        return emptyLightSample();
     }
 }
@@ -373,6 +465,21 @@ bool getLightDirectionAndIrradiance(
             outLightDir = -l.direction;
             lightColor = l.color;
             dw = 1.0;
+            break;
+        }
+        case LIGHT_TYPE_CAPSULE:
+        {
+            const CapsuleLight l = decodeAsCapsuleLight(encoded);
+            vec3 axis;
+            float s0;
+            float h;
+            float deltaTheta;
+            dw = calcCapsuleSolidAngle(l.start, l.end, l.segLength, l.radius, surfPos, 0.0, axis, s0, h, deltaTheta);
+            float tClosest = l.segLength > 1e-5 ? clamp(-s0 / l.segLength, 0.0, 1.0) : 0.5;
+            vec3 closest = l.start + (l.end - l.start) * tClosest;
+            const DirectionAndLength toLight = calcDirectionAndLengthSafe(surfPos, closest);
+            outLightDir = toLight.dir;
+            lightColor = l.color;
             break;
         }
         default:

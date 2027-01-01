@@ -397,7 +397,8 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
 
     lightManager = std::make_shared< LightManager >( 
         device, 
-        memAllocator );
+        memAllocator,
+        textureManager );
 
     lightGrid = std::make_shared< LightGrid >(
         device,
@@ -507,6 +508,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         device,
         physDevice->Get(),
         queues->GetIndexGraphics(),
+        memAllocator,
         framebuffers,
         *shaderManager,
         *uniform,
@@ -809,6 +811,12 @@ void RTGL1::VulkanDevice::CreateInstance( const RgInstanceCreateInfo& info )
     {
         extensions.push_back( VK_EXT_DEBUG_UTILS_EXTENSION_NAME );
         extensions.push_back( VK_EXT_DEBUG_REPORT_EXTENSION_NAME );
+        debugUtilsEnabled = true;
+    }
+    else if( isExtSupported( VK_EXT_DEBUG_UTILS_EXTENSION_NAME ) )
+    {
+        extensions.push_back( VK_EXT_DEBUG_UTILS_EXTENSION_NAME );
+        debugUtilsEnabled = true;
     }
 
     auto addUniqueExt = [ &extensions, &isExtSupported ]( const char* n ) {
@@ -1372,7 +1380,7 @@ void RTGL1::VulkanDevice::CreateDevice()
 
     InitDeviceExtensionFunctions( device );
 
-    if( libconfig.vulkanValidation )
+    if( debugUtilsEnabled )
     {
         InitDeviceExtensionFunctions_DebugUtils( device );
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include "Buffer.h"
 #include "ShaderManager.h"
 #include "Framebuffers.h"
 #include "GlobalUniform.h"
@@ -36,6 +37,7 @@ public:
               VkDevice device,
               VkPhysicalDevice physDevice,
               uint32_t graphicsQueueFamilyIndex,
+              std::shared_ptr< MemoryAllocator > allocator,
               std::shared_ptr< Framebuffers > framebuffers,
               const ShaderManager& shaderManager,
               const GlobalUniform& uniform,
@@ -73,6 +75,8 @@ public:
 #endif
 
 private:
+    void CreateGlassPresenceResources( MemoryAllocator& allocator );
+    void DestroyGlassPresenceResources();
     void CreatePipelineLayout( VkDescriptorSetLayout* pSetLayouts, uint32_t setLayoutCount );
     void CreatePipelines( const ShaderManager* shaderManager );
     void DestroyPipelines();
@@ -85,6 +89,13 @@ private:
     uint32_t queueFamilyIndex;
 
     std::shared_ptr< Framebuffers > framebuffers;
+
+    Buffer glassPresenceBuffers[ MAX_FRAMES_IN_FLIGHT ];
+    uint32_t* glassPresenceMapped[ MAX_FRAMES_IN_FLIGHT ];
+    VkDescriptorSetLayout glassPresenceDescSetLayout;
+    VkDescriptorPool glassPresenceDescPool;
+    VkDescriptorSet glassPresenceDescSets[ MAX_FRAMES_IN_FLIGHT ];
+    uint32_t glassActiveCountdown;
 
     VkPipelineLayout pipelineLayout;
     VkPipeline prepassPipeline;
@@ -101,6 +112,8 @@ private:
 
 #ifdef RG_USE_NVIDIA_NRD
     nrd::Integration nrdIntegration;
+    nrd::Integration nrdIntegrationIndir;
+    nrd::Integration nrdIntegrationGlass;
     nrd::ReblurSettings reblurSettings;
     nrd::RelaxSettings relaxSettings;
     nrd::ReblurSettings indirReblurSettings;
@@ -111,6 +124,7 @@ private:
     bool nrdInitialized;
     bool needsClearAndRestart;
     bool prevHasSun;
+    bool prevGlassEnabled;
 #endif
 };
 

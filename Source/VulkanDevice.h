@@ -105,6 +105,7 @@ public:
     void UploadSphericalLight( const RgSphericalLightUploadInfo* pInfo );
     void UploadSpotlight( const RgSpotLightUploadInfo* pInfo );
     void UploadPolygonalLight( const RgPolygonalLightUploadInfo* pInfo );
+    void UploadCapsuleLight( const RgCapsuleLightUploadInfo* pInfo );
     void UploadLight( const GenericLightPtr& light );
 
     void ProvideOriginalTexture( const RgOriginalTextureInfo* pInfo );
@@ -268,6 +269,7 @@ private:
     std::filesystem::path upscaledMatFolder;
 
     LibraryConfig                     libconfig;
+    bool                              debugUtilsEnabled{ false };
     VkDebugUtilsMessengerEXT          debugMessenger;
     std::unique_ptr< UserPrint >      userPrint;
 #ifdef RG_USE_DEVMODE

@@ -450,10 +450,16 @@ void shade(const Surface surf, const LightSample light, float oneOverPdf, out ve
 
 float targetPdfForLightSample(const LightSample light, const Surface surf)
 {
+#if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_INDIR
+    vec3 l = safeNormalize(light.position - surf.position);
+    float nl = max(dot(surf.normal, l), 0.0);
+    return nl * light.dw * getLuminance(light.color) * evalBRDFLambertian(1.0);
+#else
     vec3 d, s;
     shade(surf, light, 1.0, d, s);
 
     return getLuminance(d + s);
+#endif
 }
 
 float targetPdfForLightSample(uint lightIndex, const Surface surf, const vec2 pointRnd)
@@ -462,19 +468,16 @@ float targetPdfForLightSample(uint lightIndex, const Surface surf, const vec2 po
     return targetPdfForLightSample(light, surf);
 }
 
-Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const vec2 pointRnd)
+Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const vec2 pointRnd, int sampleCount)
 {
-    #define INITIAL_SAMPLES 8
-    
     Reservoir regularReservoir = emptyReservoir();
     if (isInsideCell(surf.position))
     {
         vec3 gridWorldPos = jitterPositionForLightGrid(surf.position, rnd8_4(seed, salt++).xyz);
         int lightGridBase = cellToArrayIndex(worldToCell(gridWorldPos));
 
-        for (int i = 0; i < INITIAL_SAMPLES; i++)
+        for (int i = 0; i < sampleCount; i++)
         {
-            // uniform distribution as a coarse source pdf
             float rnd = rnd16(seed, salt++);
             int lightGridArrayIndex = lightGridBase + 
                 clamp(int(rnd * LIGHT_GRID_CELL_SIZE), 0, LIGHT_GRID_CELL_SIZE - 1);
@@ -497,9 +500,8 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
     }
     else
     {      
-        for (int i = 0; i < INITIAL_SAMPLES; i++)
+        for (int i = 0; i < sampleCount; i++)
         {
-            // uniform distribution as a coarse source pdf
             float rnd = rnd16(seed, salt++);
             uint xi = LIGHT_ARRAY_REGULAR_LIGHTS_OFFSET + clamp(uint(rnd * globalUniform.lightCount), 0, globalUniform.lightCount - 1);
             float oneOverSourcePdf_xi = globalUniform.lightCount;
@@ -543,6 +545,12 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
     return combined;
 }
 
+Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const vec2 pointRnd)
+{
+    #define INITIAL_SAMPLES 8
+    return calcInitialReservoir(seed, salt, surf, pointRnd, INITIAL_SAMPLES);
+}
+
 bool testSurfaceForReuse(
     const ivec3 curChRenderArea, const ivec2 otherPix,
     float curDepth, float otherDepth,
@@ -561,8 +569,8 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
 {
     #define TEMPORAL_SAMPLES 1
     #define TEMPORAL_RADIUS 2
-    #define SPATIAL_SAMPLES 8
-    const vec2 spatialRadius = vec2(10.0, 20.0);
+    #define SPATIAL_SAMPLES 4
+    const vec2 spatialRadius = vec2(8.0, 12.0);
 
     const ivec3 chRenderArea = getCheckerboardedRenderArea(pix); // assuming that pix is checkerboarded
     const float motionZ = texelFetch(framebufMotion_Sampler, pix, 0).z;
@@ -673,10 +681,9 @@ Reservoir selectLight_Uniform(uint seed)
     return r;
 }
 
-// Select light in world-space for light bounces
-Reservoir selectLight_Indir(uint seed, const Surface surf, const vec2 pointRnd)
+Reservoir selectLight_Indir(uint seed, const Surface surf, const vec2 pointRnd, int bounceIndex)
 {
-    return calcInitialReservoir(seed, RANDOM_SALT_LIGHT_CHOOSE_INDIRECT_BASE, surf, pointRnd);
+    return calcInitialReservoir(seed, RANDOM_SALT_LIGHT_CHOOSE_INDIRECT_BASE, surf, pointRnd, bounceIndex >= 2 ? 2 : 4);
 }
 
 vec2 getLightPointRnd(uint seed)
@@ -716,6 +723,24 @@ void traceDirectIllumination( const Surface   surf,
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
     out_lightDir = safeNormalize(light.position - surf.position);
     #endif
+    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_INDIR
+    {
+        vec3 l = safeNormalize(light.position - surf.position);
+        float nl = dot(surf.normal, l);
+        out_specular = vec3(0.0);
+        if (nl <= 0.0)
+        {
+            out_diffuse = vec3(0.0);
+            return;
+        }
+        out_diffuse = nl * light.dw * light.color * evalBRDFLambertian(1.0) * calcSelectedSampleWeight(reservoir);
+        if (getLuminance(out_diffuse) <= 0.0)
+        {
+            out_diffuse = vec3(0.0);
+            return;
+        }
+    }
+    #else
     shade(surf, light, calcSelectedSampleWeight(reservoir), out_diffuse, out_specular);
     
     if (getLuminance(out_diffuse + out_specular) <= 0.0)
@@ -723,19 +748,19 @@ void traceDirectIllumination( const Surface   surf,
         out_diffuse = out_specular = vec3(0.0);
         return;
     }
+    #endif
 
     if (bounceIndex < globalUniform.maxBounceShadowsLights)
     {
     #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
         const float unshadowedDiffLum = getLuminance(min(out_diffuse, vec3(256.0)));
-        float occluderDist;
-        float visibility = traceVisibilityWithDistance(surf, light.position, reservoir.selected, occluderDist);
+        float visibility = traceVisibility(surf, light.position, reservoir.selected);
 
         out_diffuse  *= visibility;
         out_specular *= visibility;
         out_unshadowedDiffLum = unshadowedDiffLum;
         float lightDist = min(length(light.position - surf.position), MAX_RAY_LENGTH);
-        out_distance = visibility < 0.5 ? -max(occluderDist, 0.01) : lightDist;
+        out_distance = visibility < 0.5 ? -min(lightDist * 0.25, 4.0) : lightDist;
     #else
         float visibility = traceVisibility(surf, light.position, reservoir.selected);
 
@@ -813,7 +838,7 @@ vec3 processDirectIllumination( uint          seed,
     }
     const vec2 pointRnd = getLightPointRnd(seed);
     
-    const Reservoir reservoir = selectLight_Indir(seed, surf, pointRnd);
+    const Reservoir reservoir = selectLight_Indir(seed, surf, pointRnd, bounceIndex);
     if (!isReservoirValid(reservoir))
     {
         return vec3(0.0);

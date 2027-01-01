@@ -46,6 +46,14 @@ vec3 getLightCenterPos(const ShLightEncoded encoded, const vec3 surfPos)
             return (encoded.data_0.xyz + encoded.data_1.xyz + encoded.data_2.xyz) / 3.0;
         case LIGHT_TYPE_DIRECTIONAL:
             return surfPos - encoded.data_0.xyz * MAX_RAY_LENGTH;
+        case LIGHT_TYPE_CAPSULE:
+        {
+            vec3 p0 = encoded.data_0.xyz;
+            vec3 seg = encoded.data_1.xyz - p0;
+            float segLen2 = dot(seg, seg);
+            float t = segLen2 > 1e-8 ? clamp(dot(surfPos - p0, seg) / segLen2, 0.0, 1.0) : 0.5;
+            return p0 + seg * t;
+        }
         default:
             return surfPos;
     }
@@ -78,7 +86,7 @@ void evalChangedLightLum(
     outSpecLum = max(0.0, getLuminance(spec));
 }
 
-void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum, bool hasChangedLights)
+void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum)
 {
     const ivec2 regPix = getRegularPixFromCheckerboardPix(cbp);
 
@@ -101,179 +109,192 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
 
     normalPrev = normalize(normalPrev);
     const vec3 toViewerPrev = safeNormalize(globalUniform.cameraPositionPrev.xyz - worldPosPrev);
+    const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
+    const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);
+    const vec3 specColorPrev = getSpecularColor(vec3(0.5), mrPrev.x);
+
+    const float minDeltaThreshold = max(1e-3, max(curDiffLum, curSpecLum) * 0.01);
+
+    uint bestCurIdx[2] = uint[2](UINT32_MAX, UINT32_MAX);
+    uint bestPrevIdx[2] = uint[2](UINT32_MAX, UINT32_MAX);
+    float bestScore[2] = float[2](0.0, 0.0);
+    vec4 bestLums[2] = vec4[2](vec4(0.0), vec4(0.0));
+
+    const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
+    for (uint i = 0; i < countCur; i++)
+    {
+        const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
+        if (curIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
+        {
+            continue;
+        }
+        const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
+
+        float dCur = 0.0;
+        float sCur = 0.0;
+        evalChangedLightLum(lightSources[curIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dCur, sCur);
+
+        float dPrev = 0.0;
+        float sPrev = 0.0;
+        if (prevIdx != UINT32_MAX)
+        {
+            evalChangedLightLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
+        }
+
+        const float score = max(abs(dCur - dPrev), abs(sCur - sPrev));
+        if (score <= minDeltaThreshold)
+        {
+            continue;
+        }
+
+        if (score > bestScore[0])
+        {
+            bestScore[1] = bestScore[0];
+            bestCurIdx[1] = bestCurIdx[0];
+            bestPrevIdx[1] = bestPrevIdx[0];
+            bestLums[1] = bestLums[0];
+
+            bestScore[0] = score;
+            bestCurIdx[0] = curIdx;
+            bestPrevIdx[0] = prevIdx;
+            bestLums[0] = vec4(dCur, sCur, dPrev, sPrev);
+        }
+        else if (score > bestScore[1])
+        {
+            bestScore[1] = score;
+            bestCurIdx[1] = curIdx;
+            bestPrevIdx[1] = prevIdx;
+            bestLums[1] = vec4(dCur, sCur, dPrev, sPrev);
+        }
+    }
+
+    const uint countPrev = min(globalUniform.changedLightCountPrev, MAX_CHANGED_LIGHTS_COUNT);
+    for (uint i = 0; i < countPrev; i++)
+    {
+        const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
+        if (prevIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
+        {
+            continue;
+        }
+        if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
+        {
+            float dPrev = 0.0;
+            float sPrev = 0.0;
+            evalChangedLightLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
+
+            const float score = max(dPrev, sPrev);
+            if (score <= minDeltaThreshold)
+            {
+                continue;
+            }
+
+            if (score > bestScore[0])
+            {
+                bestScore[1] = bestScore[0];
+                bestCurIdx[1] = bestCurIdx[0];
+                bestPrevIdx[1] = bestPrevIdx[0];
+                bestLums[1] = bestLums[0];
+
+                bestScore[0] = score;
+                bestCurIdx[0] = UINT32_MAX;
+                bestPrevIdx[0] = prevIdx;
+                bestLums[0] = vec4(0.0, 0.0, dPrev, sPrev);
+            }
+            else if (score > bestScore[1])
+            {
+                bestScore[1] = score;
+                bestCurIdx[1] = UINT32_MAX;
+                bestPrevIdx[1] = prevIdx;
+                bestLums[1] = vec4(0.0, 0.0, dPrev, sPrev);
+            }
+        }
+    }
+
+    if (bestScore[0] <= 0.0)
+    {
+        imageStore(framebufNrdConfidenceRaw, regPix, vec4(1.0, 1.0, 0.0, 0.0));
+        return;
+    }
+
     const float originBias = max(RAY_ORIGIN_LEAK_BIAS, max(abs(worldPosPrev.x), max(abs(worldPosPrev.y), abs(worldPosPrev.z))) * 1e-5);
     const vec3 rayStart = worldPosPrev + (toViewerPrev + normalPrev) * originBias;
 
-    float shadowConf = 1.0;
-    if (globalUniform.maxBounceShadowsLights > 0 &&
-        (instCustomIndexPrev & (INSTANCE_CUSTOM_INDEX_FLAG_FIRST_PERSON | INSTANCE_CUSTOM_INDEX_FLAG_DYNAMIC)) == 0 &&
-        dot(toViewerPrev, normalPrev) > 0.01)
+    float diffDelta = 0.0;
+    float specDelta = 0.0;
+    float diffMax = 0.0;
+    float specMax = 0.0;
+
+    for (int k = 0; k < 2; k++)
     {
-        const Reservoir prevRes = imageLoadReservoir_Prev(cbp);
-        const float prevSignedDist = texelFetch(framebufDirectHitDist_Prev_Sampler, cbp, 0).r;
-        if (prevRes.selected != LIGHT_INDEX_NONE && abs(prevSignedDist) > 1e-4)
+        if (bestScore[k] <= 0.0)
         {
-            const uint prevMapped = lightSources_Index_PrevToCur[prevRes.selected];
-            if (prevMapped != UINT32_MAX)
-            {
-                const uint seedPrev = getRandomSeed(cbp, globalUniform.frameId - 1);
-                const vec2 pointRndPrev = getLightPointRnd(seedPrev);
-                const LightSample prevLight = sampleLight(lightSources[prevMapped], worldPosPrev, pointRndPrev);
-                const bool ignoreFpv = (prevMapped == globalUniform.lightIndexIgnoreFPVShadows);
-                const bool curVis = !traceShadowRay(instCustomIndexPrev, rayStart, prevLight.position, ignoreFpv);
-                const bool prevVis = (prevSignedDist > 0.0);
-                if (curVis != prevVis)
-                {
-                    shadowConf = 0.0;
-                }
-            }
+            break;
         }
-    }
 
-    float diffConf = shadowConf;
-    float specConf = 1.0;
+        const uint curIdx = bestCurIdx[k];
+        const uint prevIdx = bestPrevIdx[k];
+        float dCur = bestLums[k].x;
+        float sCur = bestLums[k].y;
+        float dPrev = bestLums[k].z;
+        float sPrev = bestLums[k].w;
 
-    if (hasChangedLights)
-    {
-        const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
-        const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);
-        const vec3 specColorPrev = getSpecularColor(vec3(0.5), mrPrev.x);
-
-        float diffDelta = 0.0;
-        float specDelta = 0.0;
-        float diffMax = 0.0;
-        float specMax = 0.0;
-        int raysLeft = 8;
-
-        const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
-        for (uint i = 0; i < countCur; i++)
+        float visCur = 1.0;
+        float visPrev = 1.0;
+        if (curIdx != UINT32_MAX)
         {
-            const uint curIdx = globalUniform.changedLightIndicesCur[i >> 2][i & 3];
-            if (curIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
-            {
-                continue;
-            }
-            const uint prevIdx = lightSources_Index_CurToPrev[curIdx];
-
-            float dCur = 0.0;
-            float sCur = 0.0;
-            evalChangedLightLum(lightSources[curIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dCur, sCur);
-
-            float dPrev = 0.0;
-            float sPrev = 0.0;
+            const vec3 posCur = getLightCenterPos(lightSources[curIdx], worldPosPrev);
+            const bool ignoreFpv = (globalUniform.lightIndexIgnoreFPVShadows == curIdx);
             if (prevIdx != UINT32_MAX)
             {
-                evalChangedLightLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
-            }
-
-            if (max(dCur, dPrev) <= 1e-4 && max(sCur, sPrev) <= 1e-4)
-            {
-                continue;
-            }
-
-            if (raysLeft <= 0)
-            {
-                continue;
-            }
-
-            float visCur = 1.0;
-            float visPrev = 1.0;
-            {
-                const vec3 posCur = getLightCenterPos(lightSources[curIdx], worldPosPrev);
-                const bool ignoreFpv = (globalUniform.lightIndexIgnoreFPVShadows == curIdx);
-                if (prevIdx != UINT32_MAX)
+                const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
+                if (length(posCur - posPrev) < 1e-2)
                 {
-                    const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
-                    if (length(posCur - posPrev) < 1e-2)
-                    {
-                        visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
-                        visPrev = visCur;
-                        raysLeft -= 1;
-                    }
-                    else
-                    {
-                        if (dCur > 1e-4 || sCur > 1e-4)
-                        {
-                            visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
-                            raysLeft -= 1;
-                        }
-                        if (dPrev > 1e-4 || sPrev > 1e-4)
-                        {
-                            if (raysLeft <= 0)
-                            {
-                                continue;
-                            }
-                            visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, ignoreFpv));
-                            raysLeft -= 1;
-                        }
-                    }
+                    visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
+                    visPrev = visCur;
                 }
                 else
                 {
-                    visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
-                    raysLeft -= 1;
+                    if (dCur > 1e-4 || sCur > 1e-4)
+                    {
+                        visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
+                    }
+                    if (dPrev > 1e-4 || sPrev > 1e-4)
+                    {
+                        visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, ignoreFpv));
+                    }
                 }
             }
-
-            dCur *= visCur;
-            sCur *= visCur;
-            dPrev *= visPrev;
-            sPrev *= visPrev;
-
-            diffDelta += abs(dCur - dPrev);
-            specDelta += abs(sCur - sPrev);
-            diffMax += max(dCur, dPrev);
-            specMax += max(sCur, sPrev);
+            else
+            {
+                visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
+            }
         }
-
-        const uint countPrev = min(globalUniform.changedLightCountPrev, MAX_CHANGED_LIGHTS_COUNT);
-        for (uint i = 0; i < countPrev; i++)
+        else if (prevIdx != UINT32_MAX)
         {
-            const uint prevIdx = globalUniform.changedLightIndicesPrev[i >> 2][i & 3];
-            if (prevIdx == LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET)
-            {
-                continue;
-            }
-            if (lightSources_Index_PrevToCur[prevIdx] == UINT32_MAX)
-            {
-                float dPrev = 0.0;
-                float sPrev = 0.0;
-                evalChangedLightLum(lightSources_Prev[prevIdx], worldPosPrev, normalPrev, toViewerPrev, roughnessPrev, specColorPrev, dPrev, sPrev);
-
-                if (dPrev <= 1e-4 && sPrev <= 1e-4)
-                {
-                    continue;
-                }
-
-                if (raysLeft <= 0)
-                {
-                    continue;
-                }
-
-                const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
-                const float visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, false));
-                raysLeft -= 1;
-
-                dPrev *= visPrev;
-                sPrev *= visPrev;
-
-                diffDelta += dPrev;
-                specDelta += sPrev;
-                diffMax += dPrev;
-                specMax += sPrev;
-            }
+            const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
+            visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, false));
         }
 
-        const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-4;
-        const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-4;
+        dCur *= visCur;
+        sCur *= visCur;
+        dPrev *= visPrev;
+        sPrev *= visPrev;
 
-        const float diffRel = diffDelta / diffDenom;
-        const float specRel = specDelta / specDenom;
-
-        const float minConf = clamp(globalUniform.nrdHitDistParams.w, 0.0, 0.5);
-        diffConf = min(diffConf, max(clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0), minConf));
-        specConf = min(specConf, max(clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0), minConf));
+        diffDelta += abs(dCur - dPrev);
+        specDelta += abs(sCur - sPrev);
+        diffMax += max(dCur, dPrev);
+        specMax += max(sCur, sPrev);
     }
+
+    const float diffDenom = max(diffMax, curDiffLum * 0.25) + 1e-4;
+    const float specDenom = max(specMax, curSpecLum * 0.25) + 1e-4;
+
+    const float diffRel = diffDelta / diffDenom;
+    const float specRel = specDelta / specDenom;
+
+    const float minConf = clamp(globalUniform.nrdHitDistParams.w, 0.0, 0.5);
+    const float diffConf = max(clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0), minConf);
+    const float specConf = max(clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0), minConf);
 
     imageStore(framebufNrdConfidenceRaw, regPix, vec4(diffConf, specConf, 0.0, 0.0));
 }
@@ -297,9 +318,9 @@ void main()
         {
             imageStore(framebufNrdPenumbraRaw, pix, vec4(0.0));
         }
-        if (globalUniform.frameId != 0)
+        if (globalUniform.frameId != 0 && hasChangedLights)
         {
-            storeHistoryConfidence(pix, 0.0, 0.0, hasChangedLights);
+            storeHistoryConfidence(pix, 0.0, 0.0);
         }
         return;
     }
@@ -347,10 +368,10 @@ void main()
         imageStore(framebufNrdPenumbraRaw, pix, vec4(penumbra, 0.0, 0.0, 0.0));
     }
 
-    if (globalUniform.frameId != 0)
+    if (globalUniform.frameId != 0 && hasChangedLights)
     {
         const float curDiffLum = max(0.0, getLuminance(diffuse));
         const float curSpecLum = max(0.0, getLuminance(specular));
-        storeHistoryConfidence(pix, curDiffLum, curSpecLum, hasChangedLights);
+        storeHistoryConfidence(pix, curDiffLum, curSpecLum);
     }
 }
