@@ -99,15 +99,64 @@ vec3 processSecondDiffuseBounce(const uint seed, const Surface surf, const vec3 
     return (emis + diffuse) * hitSurf.albedo * brdfWeight;
 }
 
+float evalPdfLambertian(const vec3 n, const vec3 l)
+{
+    return max(dot(n, l), 0.0) / M_PI;
+}
+
+float evalPdfSmithGGX(const vec3 n, const vec3 v, const vec3 l, float alpha)
+{
+    alpha = max(alpha, MIN_GGX_ROUGHNESS);
+
+    const float nv = max(dot(n, v), 0.0);
+    const float nl = max(dot(n, l), 0.0);
+    if (nv <= 0.0 || nl <= 0.0)
+    {
+        return 0.0;
+    }
+
+    const vec3 h = safeNormalize(v + l);
+    const float nh = max(dot(n, h), 0.0);
+    const float D = D_GGX(nh, alpha);
+    const float G1 = G1_GGX(nv, alpha);
+
+    return (G1 * D) / (4.0 * nv);
+}
+
 SampleIndirect processIndirect( const uint seed, const Surface surf, out float oneOverSourcePdf )
 {
-    vec3 bounceDir = getSpecularBounce( seed,
-                                        1,
-                                        surf.normal,
-                                        surf.roughness,
-                                        surf.specularColor,
-                                        surf.toViewerDir,
-                                        oneOverSourcePdf );
+    const float NoV = max(dot(surf.normal, surf.toViewerDir), 0.0);
+    const vec3 F = getFresnelSchlickRoughness(NoV, surf.specularColor, surf.roughness);
+    const float specWeight = max(getLuminance(F), 0.0);
+    const float diffWeight = max(getLuminance(surf.albedo) * (1.0 - specWeight), 0.0);
+    const float pSpec = clamp(specWeight / max(specWeight + diffWeight, 1e-4), 0.1, 0.9);
+
+    float unusedPdf;
+    vec3 bounceDir;
+    if (rnd16(seed, RANDOM_SALT_RESAMPLE_INDIRECT_BASE) < pSpec)
+    {
+        bounceDir = getSpecularBounce(seed,
+                                      1,
+                                      surf.normal,
+                                      surf.roughness,
+                                      surf.specularColor,
+                                      surf.toViewerDir,
+                                      unusedPdf);
+    }
+    else
+    {
+        bounceDir = getDiffuseBounce(seed, 1, surf.normal, unusedPdf);
+    }
+
+    if (dot(surf.normal, bounceDir) <= 0.0)
+    {
+        oneOverSourcePdf = 0.0;
+        return emptySampleIndirect();
+    }
+
+    const float pdfMix = pSpec * evalPdfSmithGGX(surf.normal, surf.toViewerDir, bounceDir, surf.roughness) +
+                         (1.0 - pSpec) * evalPdfLambertian(surf.normal, bounceDir);
+    oneOverSourcePdf = pdfMix > 1e-5 ? min(1.0 / pdfMix, 30.0) : 0.0;
 
     vec3 emis;
     const Surface hitSurf = traceBounce(surf.position + surf.normal * 0.01, 
@@ -117,8 +166,6 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
                                         FIRST_BOUNCE_MIP_BIAS,
                                         emis);
     emis *= globalUniform.emissionMapBoost;
-
-    oneOverSourcePdf = min(oneOverSourcePdf, 30.0);
 
     if (hitSurf.isSky)
     {

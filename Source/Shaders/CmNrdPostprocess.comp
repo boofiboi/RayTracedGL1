@@ -131,7 +131,8 @@ void main()
     vec3 ro_d;
     nrdMaterialFactors(normal, V, albedo, metallic, alphaRoughness, diffFactor, specFactor, ro_d);
 
-    vec3 illuminated = (diffuse + indirDiffuse) * diffFactor + spec * specFactor;
+    const float matAmbient = getMaterialAmbient(albedo);
+    vec3 illuminated = (diffuse + indirDiffuse) * diffFactor * matAmbient + spec * specFactor;
 
     vec3 sunDiff = vec3(0.0);
     vec3 sunSpec = vec3(0.0);
@@ -145,15 +146,16 @@ void main()
         if (sunNoL > 0.0 && sunShadow > 0.0)
         {
             const vec3 specColor = getSpecularColor(albedo, metallic);
-            sunDiff = sunNoL * sun.color * evalBRDFLambertian(1.0) * ro_d * sunShadow;
-            sunSpec = sunNoL * sun.color * evalBRDFSmithGGX(normal, V, sunL, alphaRoughness, specColor) * sunShadow;
+            const float sunSpecRoughness = clamp(alphaRoughness + sun.angularRadius, MIN_GGX_ROUGHNESS, 1.0);
+            sunDiff = sunNoL * sun.color * evalBRDFLambertian(1.0) * ro_d * sunShadow * matAmbient;
+            sunSpec = sunNoL * sun.color * evalBRDFSmithGGX(normal, V, sunL, sunSpecRoughness, specColor) * sunShadow;
             illuminated += sunDiff + sunSpec;
         }
     }
 
     if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_DIRECT_DIFFUSE) != 0)
     {
-        illuminated = diffuse * diffFactor + sunDiff;
+        illuminated = diffuse * diffFactor * matAmbient + sunDiff;
     }
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_SPECULAR) != 0)
     {
@@ -161,11 +163,10 @@ void main()
     }
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_INDIRECT_DIFFUSE) != 0)
     {
-        illuminated = indirDiffuse * diffFactor;
+        illuminated = indirDiffuse * diffFactor * matAmbient;
     }
 
     illuminated *= throughput;
-    illuminated *= getMaterialAmbient(albedo);
     illuminated += loadDenoisedGlassReflection(pix, push.denoiserType);
 
     imageStore(framebufHistogramInput, pix, vec4(max(0.0, getLuminance(illuminated))));

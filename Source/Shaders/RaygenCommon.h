@@ -527,21 +527,8 @@ Reservoir calcInitialReservoir(uint seed, uint salt, const Surface surf, const v
         float rndRis = rnd16(seed, salt++);
         updateReservoir(dirLightReservoir, xi, targetPdf_xi, oneOverSourcePdf_xi, rndRis);
     }
-    #endif
     normalizeReservoir(dirLightReservoir, 1);
-
-    #if LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_INITIAL
-    if (isReservoirValid(dirLightReservoir))
-    {
-        LightSample lightSample = sampleLight(lightSources[dirLightReservoir.selected], surf.position, pointRnd);
-        float v = traceVisibility(surf, lightSample.position, dirLightReservoir.selected);
-
-        if (v < 0.5)
-        {
-            dirLightReservoir = emptyReservoir();
-        }
-    }
-    #endif // LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_INITIAL
+    #endif
 
     float rnd = rnd16(seed, salt++); 
     Reservoir combined;
@@ -592,12 +579,9 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
         initReservoir);
 
 
-    // temporal
     for (int pixIndex = 0; pixIndex < TEMPORAL_SAMPLES; pixIndex++)
     {
-        // TODO: need low discrepancy noise
-        vec2 rndOffset = rnd8_4(seed, salt++).xy * 2.0 - 1.0;
-        ivec2 pp = ivec2(floor(posPrev + rndOffset * TEMPORAL_RADIUS));
+        ivec2 pp = ivec2(floor(posPrev));
 
         {
             const float depthPrev = texelFetch(framebufDepthWorld_Prev_Sampler, pp, 0).r;
@@ -612,8 +596,8 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
         }
 
         Reservoir temporal = imageLoadReservoir_Prev(pp);
-        const uint maxTemporalM = isChangedLightsDeltaSignificant(surf.position, surf.normal, 0.0) ? 2u : 20u;
-        normalizeReservoir(temporal, initReservoir.M * maxTemporalM);
+        const uint maxTemporalM = isChangedLightsDeltaSignificant(surf.position, surf.normal, 0.05) ? 2u : 20u;
+        normalizeReservoir(temporal, max(initReservoir.M, 1u) * maxTemporalM);
 
         float temporalTargetPdf_curSurf = 0.0;
         if (temporal.selected != LIGHT_INDEX_NONE)
@@ -798,13 +782,18 @@ Reservoir processDirectIllumination(uint seed, const ivec2 pix, const Surface su
     }
     const vec2 pointRnd = getLightPointRnd(seed);
     
-    const Reservoir reservoir = selectLight_Direct(pix, seed, surf, pointRnd);
+    Reservoir reservoir = selectLight_Direct(pix, seed, surf, pointRnd);
     if (!isReservoirValid(reservoir))
     {
         return emptyReservoir();
     } 
 
     traceDirectIllumination(surf, reservoir, pointRnd, 0, out_distance, out_diffuse, out_specular, out_unshadowedDiffLum, out_lightDir);
+    if (out_distance < 0.0)
+    {
+        reservoir.weightSum = 0.0;
+        reservoir.M = 0;
+    }
     return reservoir;
 }
 #endif

@@ -78,8 +78,14 @@ void main()
 
 
 #if LIGHT_GRID_TEMPORAL
-    Reservoir temporal = loadLightSample_Prev(arrayIndex);
-    // renormalize to prevent precision problems
+    const ivec3 prevCellIndex = ivec3(floor((cellCenter - getGridMinExtentWorldPrev()) / getGridDelta()));
+    Reservoir temporal = emptyReservoir();
+    if (all(greaterThanEqual(prevCellIndex, ivec3(0))) &&
+        all(lessThan(prevCellIndex, ivec3(LIGHT_GRID_SIZE_X, LIGHT_GRID_SIZE_Y, LIGHT_GRID_SIZE_Z))))
+    {
+        const int prevArrayIndex = cellToArrayIndex(prevCellIndex) + (arrayIndex % LIGHT_GRID_CELL_SIZE);
+        temporal = loadLightSample_Prev(prevArrayIndex);
+    }
     normalizeReservoir(temporal, regularReservoir.M * 2);
 
     float temporalTargetPdf_curSurf = 0.0;

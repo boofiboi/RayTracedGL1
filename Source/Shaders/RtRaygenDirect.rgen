@@ -106,23 +106,26 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
 
     float shadowConf = 1.0;
     if (globalUniform.maxBounceShadowsLights > 0 &&
-        (instCustomIndexPrev & INSTANCE_CUSTOM_INDEX_FLAG_FIRST_PERSON) == 0 &&
+        (instCustomIndexPrev & (INSTANCE_CUSTOM_INDEX_FLAG_FIRST_PERSON | INSTANCE_CUSTOM_INDEX_FLAG_DYNAMIC)) == 0 &&
         dot(toViewerPrev, normalPrev) > 0.01)
     {
         const Reservoir prevRes = imageLoadReservoir_Prev(cbp);
         const float prevSignedDist = texelFetch(framebufDirectHitDist_Prev_Sampler, cbp, 0).r;
         if (prevRes.selected != LIGHT_INDEX_NONE && abs(prevSignedDist) > 1e-4)
         {
-            const uint seedPrev = getRandomSeed(cbp, globalUniform.frameId - 1);
-            const vec2 pointRndPrev = getLightPointRnd(seedPrev);
-            const LightSample prevLight = sampleLight(lightSources_Prev[prevRes.selected], worldPosPrev, pointRndPrev);
             const uint prevMapped = lightSources_Index_PrevToCur[prevRes.selected];
-            const bool ignoreFpv = (prevMapped != UINT32_MAX && prevMapped == globalUniform.lightIndexIgnoreFPVShadows);
-            const bool curVis = !traceShadowRay(instCustomIndexPrev, rayStart, prevLight.position, ignoreFpv);
-            const bool prevVis = (prevSignedDist > 0.0);
-            if (curVis != prevVis)
+            if (prevMapped != UINT32_MAX)
             {
-                shadowConf = 0.0;
+                const uint seedPrev = getRandomSeed(cbp, globalUniform.frameId - 1);
+                const vec2 pointRndPrev = getLightPointRnd(seedPrev);
+                const LightSample prevLight = sampleLight(lightSources[prevMapped], worldPosPrev, pointRndPrev);
+                const bool ignoreFpv = (prevMapped == globalUniform.lightIndexIgnoreFPVShadows);
+                const bool curVis = !traceShadowRay(instCustomIndexPrev, rayStart, prevLight.position, ignoreFpv);
+                const bool prevVis = (prevSignedDist > 0.0);
+                if (curVis != prevVis)
+                {
+                    shadowConf = 0.0;
+                }
             }
         }
     }
@@ -140,7 +143,7 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
         float specDelta = 0.0;
         float diffMax = 0.0;
         float specMax = 0.0;
-        int raysLeft = 4;
+        int raysLeft = 8;
 
         const uint countCur = min(globalUniform.changedLightCountCur, MAX_CHANGED_LIGHTS_COUNT);
         for (uint i = 0; i < countCur; i++)
@@ -168,9 +171,13 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
                 continue;
             }
 
+            if (raysLeft <= 0)
+            {
+                continue;
+            }
+
             float visCur = 1.0;
             float visPrev = 1.0;
-            if (raysLeft > 0)
             {
                 const vec3 posCur = getLightCenterPos(lightSources[curIdx], worldPosPrev);
                 const bool ignoreFpv = (globalUniform.lightIndexIgnoreFPVShadows == curIdx);
@@ -190,8 +197,12 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
                             visCur = float(!traceShadowRay(instCustomIndexPrev, rayStart, posCur, ignoreFpv));
                             raysLeft -= 1;
                         }
-                        if (raysLeft > 0 && (dPrev > 1e-4 || sPrev > 1e-4))
+                        if (dPrev > 1e-4 || sPrev > 1e-4)
                         {
+                            if (raysLeft <= 0)
+                            {
+                                continue;
+                            }
                             visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, ignoreFpv));
                             raysLeft -= 1;
                         }
@@ -234,13 +245,14 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
                     continue;
                 }
 
-                float visPrev = 1.0;
-                if (raysLeft > 0)
+                if (raysLeft <= 0)
                 {
-                    const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
-                    visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, false));
-                    raysLeft -= 1;
+                    continue;
                 }
+
+                const vec3 posPrev = getLightCenterPos(lightSources_Prev[prevIdx], worldPosPrev);
+                const float visPrev = float(!traceShadowRay(instCustomIndexPrev, rayStart, posPrev, false));
+                raysLeft -= 1;
 
                 dPrev *= visPrev;
                 sPrev *= visPrev;
@@ -325,7 +337,7 @@ void main()
                 const float vis = traceVisibilityWithDistance(surf, sunSample.position, LIGHT_ARRAY_DIRECTIONAL_LIGHT_OFFSET, occluderDist);
                 penumbra = vis > 0.5
                     ? NRD_FP16_MAX_VAL
-                    : min(max(occluderDist, 0.0) * tan(max(0.01, sun.angularRadius)) * 0.5, 32768.0);
+                    : min(max(occluderDist, 0.01) * tan(max(1e-4, sun.angularRadius)) * 0.5, 32768.0);
             }
             else
             {

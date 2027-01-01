@@ -44,15 +44,25 @@ float getCellRadius()
     return length(getGridDelta()) * 0.5;
 }
 
+vec3 getGridCenterForPos(const vec3 pos)
+{
+    const vec3 delta = getGridDelta();
+    return (floor(pos / delta) + 0.5) * delta;
+}
+
 vec3 getGridCenter()
 {
-    // offset a bit, so camera is in the center of the cell
-    return globalUniform.cameraPosition.xyz + getGridDelta() * 0.5;
+    return getGridCenterForPos(globalUniform.cameraPosition.xyz);
 }
 
 vec3 getGridMinExtentWorld()
 {
     return getGridCenter() - getGridWholeSize() * 0.5;
+}
+
+vec3 getGridMinExtentWorldPrev()
+{
+    return getGridCenterForPos(globalUniform.cameraPositionPrev.xyz) - getGridWholeSize() * 0.5;
 }
 
 vec3 getGridMaxExtentWorld()

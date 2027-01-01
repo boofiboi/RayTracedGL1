@@ -59,7 +59,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     reblurSettings.maxBlurRadius = 12.0f;
     reblurSettings.convergenceSettings.s = 2.0f;
     reblurSettings.convergenceSettings.b = 0.7f;
-    reblurSettings.diffusePrepassBlurRadius = 0.0f;
+    reblurSettings.diffusePrepassBlurRadius = 15.0f;
     reblurSettings.specularPrepassBlurRadius = 30.0f;
     reblurSettings.usePrepassOnlyForSpecularMotionEstimation = true;
     reblurSettings.minHitDistanceWeight = 0.002f;
@@ -69,13 +69,13 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     reblurSettings.enableAntiFirefly = true;
     reblurSettings.responsiveAccumulationSettings.roughnessThreshold = 0.1f;
     reblurSettings.responsiveAccumulationSettings.minAccumulatedFrameNum = 2;
-    reblurSettings.minMaterialForDiffuse = 0.0f;
+    reblurSettings.minMaterialForDiffuse = 2.0f;
     reblurSettings.minMaterialForSpecular = 1.0f;
     reblurSettings.hitDistanceParameters.A = 3.0f / 0.025f;
     reblurSettings.hitDistanceParameters.B = 0.1f;
     reblurSettings.hitDistanceParameters.C = 20.0f;
 
-    relaxSettings.diffusePrepassBlurRadius = 0.0f;
+    relaxSettings.diffusePrepassBlurRadius = 15.0f;
     relaxSettings.specularPrepassBlurRadius = 30.0f;
     relaxSettings.diffuseMaxAccumulatedFrameNum = 25;
     relaxSettings.specularMaxAccumulatedFrameNum = 25;
@@ -98,7 +98,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     relaxSettings.antilagSettings.spatialSigmaScale = 4.5f;
     relaxSettings.antilagSettings.temporalSigmaScale = 0.5f;
     relaxSettings.antilagSettings.resetAmount = 0.5f;
-    relaxSettings.minMaterialForDiffuse = 0.0f;
+    relaxSettings.minMaterialForDiffuse = 2.0f;
     relaxSettings.minMaterialForSpecular = 1.0f;
     relaxSettings.enableAntiFirefly = true;
 
@@ -118,7 +118,7 @@ RTGL1::Denoiser::Denoiser( VkInstance _instance,
     indirReblurSettings.antilagSettings.luminanceSensitivity = 3.0f;
     indirReblurSettings.fastHistoryClampingSigmaScale = 2.0f;
     indirReblurSettings.enableAntiFirefly = true;
-    indirReblurSettings.minMaterialForDiffuse = 0.0f;
+    indirReblurSettings.minMaterialForDiffuse = 2.0f;
     indirReblurSettings.hitDistanceParameters.A = 3.0f / 0.025f;
     indirReblurSettings.hitDistanceParameters.B = 0.1f;
     indirReblurSettings.hitDistanceParameters.C = 20.0f;
@@ -577,6 +577,7 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
         commonSettings.timeDeltaBetweenFrames = static_cast< float >( std::max( wallTimeDelta * 1000.0, 0.5 ) );
         commonSettings.denoisingRange = uniform->GetData()->rayLength;
         commonSettings.strandThickness = 80e-6f / safeWorldScale;
+        commonSettings.historyFixAlternatePixelStrideMaterialID = 2.0f;
         commonSettings.frameIndex = uniform->GetData()->frameId;
         commonSettings.isHistoryConfidenceAvailable = isConfidenceAvailable;
         commonSettings.enableValidation = enableValidation;

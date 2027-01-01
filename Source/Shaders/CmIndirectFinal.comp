@@ -48,9 +48,11 @@ void shade( const Surface surf, const SampleIndirect indir, float oneOverPdf,
     specular *= oneOverPdf;
 }
 
-float targetPdfForIndirectSample( const SampleIndirect s )
+float targetPdfForIndirectSample( const Surface surf, const SampleIndirect s )
 {
-    return getLuminance( s.radiance );
+    const vec3 dir = safeNormalize( s.position - surf.position );
+    const float nl = max( dot( surf.normal, dir ), 0.0 );
+    return getLuminance( s.radiance ) * nl;
 }
 
 bool testSurfaceForReuseIndirect(
@@ -67,11 +69,11 @@ bool testSurfaceForReuseIndirect(
         ( dot( curNormal, otherNormal ) > NormalThreshold );
 }
 
-ReservoirIndirect loadInitialSampleAsReservoir( const ivec2 pix )
+ReservoirIndirect loadInitialSampleAsReservoir( const ivec2 pix, const Surface surf )
 {
     float          oneOverSourcePdf;
     SampleIndirect s         = restirIndirect_LoadInitialSample( pix, oneOverSourcePdf );
-    float          targetPdf = targetPdfForIndirectSample( s );
+    float          targetPdf = targetPdfForIndirectSample( surf, s );
 
     ReservoirIndirect r = emptyReservoirIndirect();
     updateReservoirIndirect( r, s, targetPdf, oneOverSourcePdf, 0.5 );
@@ -97,7 +99,7 @@ void main()
         return;
     }
 
-    ReservoirIndirect combined = loadInitialSampleAsReservoir( pix );
+    ReservoirIndirect combined = loadInitialSampleAsReservoir( pix, surf );
 
     const ivec3 chRenderArea = getCheckerboardedRenderArea( pix );
     const float motionZ      = texelFetch( framebufMotion_Sampler, pix, 0 ).z;
@@ -187,7 +189,11 @@ void main()
                 }
             }
 
-            ReservoirIndirect reservoir_q = loadInitialSampleAsReservoir( pp );
+            float          qOneOverSourcePdf;
+            SampleIndirect qSample = restirIndirect_LoadInitialSample( pp, qOneOverSourcePdf );
+            float          qTargetPdf = targetPdfForIndirectSample( surf, qSample );
+            ReservoirIndirect reservoir_q = emptyReservoirIndirect();
+            updateReservoirIndirect( reservoir_q, qSample, qTargetPdf, qOneOverSourcePdf, 0.5 );
 
             float oneOverJacobian;
             {
@@ -205,12 +211,12 @@ void main()
                     getGeometryFactorClamped( n2_q, phi_q.dir, phi_q.len );
 
 #if SHIPPING_HACK
-                oneOverJacobian = clamp( oneOverJacobian, 0.0, 1.0 );
+                oneOverJacobian = clamp( oneOverJacobian, 0.0, 4.0 );
 #endif
             }
 
             float targetPdf_curSurf =
-                targetPdfForIndirectSample( reservoir_q.selected ) * oneOverJacobian;
+                targetPdfForIndirectSample( surf, reservoir_q.selected ) * oneOverJacobian;
 
             float rnd = rnd16( seed, salt++ );
             updateCombinedReservoirIndirect_newSurf(

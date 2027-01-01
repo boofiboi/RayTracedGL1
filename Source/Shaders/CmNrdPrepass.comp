@@ -171,7 +171,6 @@ void main()
     }
 
     const ivec2 cbp = getCheckerboardPix(pix);
-    bool resetDirectSpatial = false;
 
     if (globalUniform.frameId != 0)
     {
@@ -203,7 +202,6 @@ void main()
                 {
                     const ivec2 prevReg = clamp(getRegularPixFromCheckerboardPix(prevCbp), ivec2(0), maxPix);
                     const float rawPrevDiff = evalRelaxConf(prevReg, maxPix).x;
-                    resetDirectSpatial = (rawPrevDiff < 0.5);
                     const vec2 rawPrevMin5 = dilateRawConf5x5(prevReg, maxPix);
                     const vec2 recPrev = globalUniform.frameId > 1
                         ? texelFetch(framebufNrdConfHistory_Prev_Sampler, prevReg, 0).rg
@@ -267,7 +265,7 @@ void main()
     {
         indirHitDist = globalUniform.rayLength;
     }
-    const float specHitDist = clamp(indirHitDist, 0.01, globalUniform.rayLength);
+    const float indirSpecDist = clamp(indirHitDist, 0.01, globalUniform.rayLength);
 
     vec3 directDiff = texelFetchUnfilteredDirect(cbp);
     const vec3 indirDiff = texelFetchUnfilteredIndir(cbp);
@@ -282,59 +280,13 @@ void main()
     const float specDirectLum = max(0.0, getLuminance(rawSpec) - specIndirLum);
     float directDiffLum = max(getLuminance(directDiff), 0.0);
 
+    const float directSpecDist = signedDirectHitDist > 0.0 ? clamp(signedDirectHitDist, 0.01, globalUniform.rayLength) : indirSpecDist;
+    const float specTotalLum = specDirectLum + specIndirLum;
+    const float specHitDist = specTotalLum > NRD_EPS_VAL
+        ? (directSpecDist * specDirectLum + indirSpecDist * specIndirLum) / specTotalLum
+        : indirSpecDist;
+
     vec3 diffDir = directDiffLum > NRD_EPS_VAL ? directLightDir : normal;
-
-    if (resetDirectSpatial && push.denoiserType != 0)
-    {
-        const ivec2 maxPix = ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1);
-        vec3 sumDiff = directDiff;
-        vec3 sumDir = directLightDir * directDiffLum;
-        float sumW = 1.0;
-
-        for (int dy = -1; dy <= 1; dy++)
-        {
-            for (int dx = -1; dx <= 1; dx++)
-            {
-                if (dx == 0 && dy == 0)
-                {
-                    continue;
-                }
-                const ivec2 sp = clamp(pix + ivec2(dx, dy), ivec2(0), maxPix);
-                const ivec2 spCbp = getCheckerboardPix(sp);
-                if (isSkyPix(spCbp))
-                {
-                    continue;
-                }
-                vec3 sn = texelFetchNormal(spCbp);
-                if (dot(sn, sn) < 1e-4)
-                {
-                    continue;
-                }
-                sn = normalize(sn);
-                const float nw = pow(max(0.0, dot(normal, sn)), 8.0);
-                if (nw < 1e-3)
-                {
-                    continue;
-                }
-                const vec3 swp = texelFetch(framebufSurfacePosition_Sampler, spCbp, 0).xyz;
-                if (abs(dot(normal, swp - worldPos)) > 0.005 * actualViewZ)
-                {
-                    continue;
-                }
-                const float w = exp(-0.5 * float(dx * dx + dy * dy)) * nw;
-                const vec3 sd = texelFetchUnfilteredDirect(spCbp);
-                const float sdl = max(getLuminance(sd), 0.0);
-                const vec3 sdir = nrdOctDecodeDir(texelFetch(framebufDirectHitDist_Sampler, spCbp, 0).ba);
-                sumDiff += sd * w;
-                sumDir += sdir * sdl * w;
-                sumW += w;
-            }
-        }
-
-        directDiff = sumDiff / sumW;
-        directDiffLum = max(getLuminance(directDiff), 0.0);
-        diffDir = dot(sumDir, sumDir) > NRD_EPS_VAL ? normalize(sumDir) : normal;
-    }
     vec3 specDir = directLightDir * specDirectLum + indirLightDir * specIndirLum;
     specDir = dot(specDir, specDir) > NRD_EPS_VAL ? normalize(specDir) : reflect(-V, normal);
 
@@ -371,14 +323,14 @@ void main()
     if (push.denoiserType == 0)
     {
         indirRadiance = clamp(indirRadiance, vec3(0.0), vec3(NRD_FP16_MAX_VAL));
-        const float normIndirHitDist = nrdGetReblurNormHitDist(specHitDist, actualViewZ, globalUniform.nrdHitDistParams.xyz, 1.0);
+        const float normIndirHitDist = nrdGetReblurNormHitDist(indirSpecDist, actualViewZ, globalUniform.nrdHitDistParams.xyz, 1.0);
         outIndirHitDist = vec4(nrdLinearToYCoCg(indirRadiance), normIndirHitDist);
     }
     else
     {
         const float relaxScale = getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
         indirRadiance = clamp(indirRadiance * relaxScale, vec3(0.0), vec3(NRD_RELAX_MAX_RADIANCE));
-        outIndirHitDist = vec4(indirRadiance, clamp(specHitDist, 0.0, NRD_FP16_MAX_VAL));
+        outIndirHitDist = vec4(indirRadiance, clamp(indirSpecDist, 0.0, NRD_FP16_MAX_VAL));
     }
     imageStore(framebufNrdIndirHitDist, pix, outIndirHitDist);
 

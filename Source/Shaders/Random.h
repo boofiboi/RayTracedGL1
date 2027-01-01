@@ -171,32 +171,9 @@ mat3 getONB(const vec3 n)
 // Sample direction in a hemisphere oriented to a normal n
 vec3 sampleOrientedHemisphere(const vec3 n, float u1, float u2, out float oneOverPdf)
 {
-    /*vec3 a = sampleHemisphere(u1, u2, oneOverPdf);
-
+    vec3 a = sampleHemisphere(u1, u2, oneOverPdf);
     mat3 basis = getONB(n);
-    return normalize(basis * a);*/
-
-    // Ray Tracing Gems, Chapter 16 "Sampling Transformations Zoo"
-    float a = 1 - 2 * u1;
-    float b = sqrt(1 - a * a);
-    float phi = 2 * M_PI * u2;
-
-    // avoid grazing angles (perpendicular to normal), 
-    // so r won't be close to zero
-    a *= 0.98;
-    b *= 0.98;
-
-    vec3 r = vec3(
-        n.x + b * cos(phi),
-        n.y + b * sin(phi),
-        n.z + a
-    );
-    r = normalize(r);
-
-    float z = dot(r, n);
-    oneOverPdf = M_PI * safePositiveRcp(z);
-
-    return r;
+    return normalize(basis * a);
 }
 
 uint packRandomSeed(uint textureIndex, uvec2 offset)
@@ -209,7 +186,7 @@ uint packRandomSeed(uint textureIndex, uvec2 offset)
 
 void unpackRandomSeed(uint seed, out uint textureIndex, out uvec2 offset)
 {
-    textureIndex = seed >> (BLUE_NOISE_TEXTURE_SIZE_POW * 2);
+    textureIndex = (seed >> (BLUE_NOISE_TEXTURE_SIZE_POW * 2)) & (BLUE_NOISE_TEXTURE_COUNT - 1);
     offset.y     = (seed >> BLUE_NOISE_TEXTURE_SIZE_POW) & (BLUE_NOISE_TEXTURE_SIZE - 1);
     offset.x     = seed                                  & (BLUE_NOISE_TEXTURE_SIZE - 1);
 }
@@ -278,8 +255,9 @@ uint getRandomSeed(const ivec2 pix, uint frameIndex)
         uint(max(pix.y, 0)) & (BLUE_NOISE_TEXTURE_SIZE - 1)
     );
     uint texIndex = frameIndex % BLUE_NOISE_TEXTURE_COUNT;
+    uint highBits = wellonsLowBias32(uint(pix.x) ^ (uint(pix.y) * 0x9e3779b9u) ^ (frameIndex * 0x85ebca6bu));
 
-    return packRandomSeed(texIndex, offset);
+    return (highBits << 21u) | packRandomSeed(texIndex, offset);
 }
 
 #endif
