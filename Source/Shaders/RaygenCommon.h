@@ -612,8 +612,8 @@ Reservoir selectLight_Direct(const ivec2 pix, uint seed, const Surface surf, con
         }
 
         Reservoir temporal = imageLoadReservoir_Prev(pp);
-        // renormalize to prevent precision problems
-        normalizeReservoir(temporal, initReservoir.M * 2);
+        const uint maxTemporalM = isChangedLightsDeltaSignificant(surf.position, surf.normal, 0.0) ? 2u : 20u;
+        normalizeReservoir(temporal, initReservoir.M * maxTemporalM);
 
         float temporalTargetPdf_curSurf = 0.0;
         if (temporal.selected != LIGHT_INDEX_NONE)

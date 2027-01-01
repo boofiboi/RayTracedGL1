@@ -139,7 +139,22 @@ void main()
         {
             continue;
         }
-        normalizeReservoirIndirect( temporal, 2 );
+        float prevConf = 1.0;
+        if( globalUniform.frameId != 0 )
+        {
+            const ivec2 maxReg = ivec2( int( globalUniform.renderWidth ) - 1, int( globalUniform.renderHeight ) - 1 );
+            const ivec2 regPp = clamp( getRegularPixFromCheckerboardPix( pp ), ivec2( 0 ), maxReg );
+            prevConf = texelFetch( framebufNrdConfidenceRaw_Sampler, regPp, 0 ).r;
+            if( globalUniform.frameId > 1 )
+            {
+                prevConf = min( prevConf, texelFetch( framebufNrdConfHistory_Prev_Sampler, regPp, 0 ).r );
+            }
+            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
+            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( -1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
+            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, 1 ), ivec2( 0 ), maxReg ), 0 ).r );
+            prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, -1 ), ivec2( 0 ), maxReg ), 0 ).r );
+        }
+        normalizeReservoirIndirect( temporal, prevConf < 0.5 ? 2 : 20 );
 
         float rnd = rnd16( seed, salt++ );
         updateCombinedReservoirIndirect( combined, temporal, rnd );

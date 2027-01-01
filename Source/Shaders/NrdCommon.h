@@ -8,11 +8,11 @@
 #define NRD_MATERIAL_ID_METAL 1.0
 #define NRD_MATERIAL_ID_FIRST_PERSON 2.0
 #define NRD_REJITTER_AMPLITUDE 2.0
-#define NRD_REJITTER_VIEWZ_THRESHOLD 0.05
+#define NRD_REJITTER_VIEWZ_THRESHOLD 0.01
 
 float getNrdRelaxRadianceScale(uint directionalLightExists)
 {
-    return directionalLightExists != 0u ? (1.0 / 32.0) : 1.0;
+    return directionalLightExists != 0u ? 0.25 : 1.0;
 }
 
 vec2 nrdOctEncodeDir(vec3 n)

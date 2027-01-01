@@ -13,6 +13,7 @@ layout(local_size_x = COMPUTE_COMPOSE_GROUP_SIZE_X, local_size_y = COMPUTE_COMPO
 layout(push_constant) uniform NrdPostprocessPush_BT
 {
     uint denoiserType;
+    float confRecoveryStep;
 } push;
 
 vec3 loadDenoisedGlassReflection(const ivec2 pix, uint denoiserType)
@@ -117,12 +118,20 @@ void main()
     diffuse *= reJitter.x;
     spec *= reJitter.y;
 
+    vec3 indirDiffuse = push.denoiserType == 0
+        ? nrdYCoCgToLinear(texelFetch(framebufNrdOutIndir_Sampler, pix, 0).rgb)
+        : max(texelFetch(framebufNrdOutIndir_Sampler, pix, 0).rgb, vec3(0.0)) / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
+    if (any(isnan(indirDiffuse)) || any(isinf(indirDiffuse)))
+    {
+        indirDiffuse = vec3(0.0);
+    }
+
     vec3 diffFactor;
     vec3 specFactor;
     vec3 ro_d;
     nrdMaterialFactors(normal, V, albedo, metallic, alphaRoughness, diffFactor, specFactor, ro_d);
 
-    vec3 illuminated = diffuse * diffFactor + spec * specFactor;
+    vec3 illuminated = (diffuse + indirDiffuse) * diffFactor + spec * specFactor;
 
     vec3 sunDiff = vec3(0.0);
     vec3 sunSpec = vec3(0.0);
@@ -152,7 +161,7 @@ void main()
     }
     else if ((globalUniform.debugShowFlags & DEBUG_SHOW_FLAG_ONLY_INDIRECT_DIFFUSE) != 0)
     {
-        illuminated = diffuse;
+        illuminated = indirDiffuse * diffFactor;
     }
 
     illuminated *= throughput;

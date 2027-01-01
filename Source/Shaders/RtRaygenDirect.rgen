@@ -128,9 +128,9 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum,
     }
 
     float diffConf = shadowConf;
-    float specConf = shadowConf;
+    float specConf = 1.0;
 
-    if (hasChangedLights && shadowConf > 0.0)
+    if (hasChangedLights)
     {
         const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
         const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);

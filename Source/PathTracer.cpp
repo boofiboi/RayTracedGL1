@@ -311,6 +311,8 @@ void PathTracer::TraceIndirectllumination( const TraceParams& params )
             FI::FB_IMAGE_INDEX_UNFILTERED_INDIR,
             FI::FB_IMAGE_INDEX_VIEW_DIRECTION,
             FI::FB_IMAGE_INDEX_INDIR_LIGHT_DIR,
+            FI::FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW,
+            FI::FB_IMAGE_INDEX_NRD_CONF_HISTORY_PREV,
         };
         params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fsFinal );
 
