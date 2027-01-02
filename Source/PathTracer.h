@@ -47,6 +47,7 @@ public:
         std::shared_ptr< Framebuffers >  framebuffers;
         std::shared_ptr< RestirBuffers > restirBuffers;
         VkDescriptorSet                  uniformDescSet      = VK_NULL_HANDLE;
+        VkDescriptorSet                  blueNoiseDescSet    = VK_NULL_HANDLE;
         VkDescriptorSet                  lightManagerDescSet = VK_NULL_HANDLE;
     };
 
@@ -56,6 +57,7 @@ public:
                 const ShaderManager&                  shaderManager,
                 const Framebuffers&                   framebuffers,
                 const GlobalUniform&                  uniform,
+                const BlueNoise&                      blueNoise,
                 const LightManager&                   lightManager,
                 const RestirBuffers&                  restirBuffers );
     ~PathTracer() override;
@@ -93,6 +95,8 @@ public:
 private:
     void CreateIndirectFinalPipeline( const ShaderManager* shaderManager );
     void DestroyIndirectFinalPipeline();
+    void CreateInitialReservoirsPipeline( const ShaderManager* shaderManager );
+    void DestroyInitialReservoirsPipeline();
     void TraceRays( VkCommandBuffer cmd,
                     uint32_t        sbtRayGenIndex,
                     uint32_t        width,
@@ -104,6 +108,8 @@ private:
     std::shared_ptr< RayTracingPipeline > rtPipeline;
     VkPipelineLayout                      indirectFinalPipelineLayout;
     VkPipeline                            indirectFinalPipeline;
+    VkPipelineLayout                      initialReservoirsPipelineLayout;
+    VkPipeline                            initialReservoirsPipeline;
 };
 
 }

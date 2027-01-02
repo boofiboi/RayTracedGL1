@@ -86,7 +86,7 @@ void evalChangedLightLum(
     outSpecLum = max(0.0, getLuminance(spec));
 }
 
-void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum)
+void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum, bool hasChangedLights, const vec3 curSurfPos, uint curLightSelected, float curSignedDist)
 {
     const ivec2 regPix = getRegularPixFromCheckerboardPix(cbp);
 
@@ -109,6 +109,43 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum)
 
     normalPrev = normalize(normalPrev);
     const vec3 toViewerPrev = safeNormalize(globalUniform.cameraPositionPrev.xyz - worldPosPrev);
+    const float originBias = max(RAY_ORIGIN_LEAK_BIAS, max(abs(worldPosPrev.x), max(abs(worldPosPrev.y), abs(worldPosPrev.z))) * 1e-5);
+    const vec3 rayStart = worldPosPrev + (toViewerPrev + normalPrev) * originBias;
+
+    float shadowConf = 1.0;
+    const bool checkShadowConf = hasChangedLights || (((uint(regPix.x) + uint(regPix.y) + globalUniform.frameId) & 1u) == 0u);
+    if (checkShadowConf &&
+        globalUniform.maxBounceShadowsLights > 0 &&
+        (instCustomIndexPrev & (INSTANCE_CUSTOM_INDEX_FLAG_FIRST_PERSON | INSTANCE_CUSTOM_INDEX_FLAG_DYNAMIC)) == 0 &&
+        dot(toViewerPrev, normalPrev) > 0.01)
+    {
+        const Reservoir prevRes = imageLoadReservoir_Prev(cbp);
+        const float prevSignedDist = texelFetch(framebufDirectHitDist_Prev_Sampler, cbp, 0).r;
+        if (prevRes.selected != LIGHT_INDEX_NONE && abs(prevSignedDist) > 1e-4)
+        {
+            const uint prevMapped = lightSources_Index_PrevToCur[prevRes.selected];
+            if (prevMapped != UINT32_MAX)
+            {
+                const bool prevVis = (prevSignedDist > 0.0);
+                const uint seedPrev = getRandomSeed(cbp, globalUniform.frameId - 1);
+                const vec2 pointRndPrev = getLightPointRnd(seedPrev);
+                const LightSample prevLight = sampleLight(lightSources[prevMapped], worldPosPrev, pointRndPrev);
+                const bool ignoreFpv = (prevMapped == globalUniform.lightIndexIgnoreFPVShadows);
+                const bool curVis = !traceShadowRay(instCustomIndexPrev, rayStart, prevLight.position, ignoreFpv);
+                if (curVis != prevVis)
+                {
+                    shadowConf = 0.0;
+                }
+            }
+        }
+    }
+
+    if (!hasChangedLights)
+    {
+        imageStore(framebufNrdConfidenceRaw, regPix, vec4(shadowConf, 1.0, 0.0, 0.0));
+        return;
+    }
+
     const vec2 mrPrev = texelFetch(framebufMetallicRoughness_Prev_Sampler, cbp, 0).rg;
     const float roughnessPrev = clamp(mrPrev.y, 0.05, 1.0);
     const vec3 specColorPrev = getSpecularColor(vec3(0.5), mrPrev.x);
@@ -212,12 +249,9 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum)
 
     if (bestScore[0] <= 0.0)
     {
-        imageStore(framebufNrdConfidenceRaw, regPix, vec4(1.0, 1.0, 0.0, 0.0));
+        imageStore(framebufNrdConfidenceRaw, regPix, vec4(shadowConf, 1.0, 0.0, 0.0));
         return;
     }
-
-    const float originBias = max(RAY_ORIGIN_LEAK_BIAS, max(abs(worldPosPrev.x), max(abs(worldPosPrev.y), abs(worldPosPrev.z))) * 1e-5);
-    const vec3 rayStart = worldPosPrev + (toViewerPrev + normalPrev) * originBias;
 
     float diffDelta = 0.0;
     float specDelta = 0.0;
@@ -293,7 +327,7 @@ void storeHistoryConfidence(const ivec2 cbp, float curDiffLum, float curSpecLum)
     const float specRel = specDelta / specDenom;
 
     const float minConf = clamp(globalUniform.nrdHitDistParams.w, 0.0, 0.5);
-    const float diffConf = max(clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0), minConf);
+    const float diffConf = min(shadowConf, max(clamp(1.0 - smoothstep(0.05, 0.35, diffRel), 0.0, 1.0), minConf));
     const float specConf = max(clamp(1.0 - smoothstep(0.05, 0.35, specRel), 0.0, 1.0), minConf);
 
     imageStore(framebufNrdConfidenceRaw, regPix, vec4(diffConf, specConf, 0.0, 0.0));
@@ -318,9 +352,9 @@ void main()
         {
             imageStore(framebufNrdPenumbraRaw, pix, vec4(0.0));
         }
-        if (globalUniform.frameId != 0 && hasChangedLights)
+        if (globalUniform.frameId != 0)
         {
-            storeHistoryConfidence(pix, 0.0, 0.0);
+            storeHistoryConfidence(pix, 0.0, 0.0, hasChangedLights, vec3(0.0), LIGHT_INDEX_NONE, 0.0);
         }
         return;
     }
@@ -338,10 +372,9 @@ void main()
         directLightDir,
         diffuse, specular);
 
-    const vec2 octDir = nrdOctEncodeDir(directLightDir);
     imageStoreUnfilteredDirect(pix, diffuse);
     imageStoreUnfilteredSpecular(pix, specular);
-    imageStore(framebufDirectHitDist, pix, vec4(signedDirectHitDist, unshadowedDiffLum, octDir.x, octDir.y));
+    imageStore(framebufDirectHitDist, pix, vec4(signedDirectHitDist, unshadowedDiffLum, 0.0, 0.0));
     imageStoreReservoir(r, pix);
 
     if (globalUniform.directionalLightExists != 0)
@@ -368,10 +401,10 @@ void main()
         imageStore(framebufNrdPenumbraRaw, pix, vec4(penumbra, 0.0, 0.0, 0.0));
     }
 
-    if (globalUniform.frameId != 0 && hasChangedLights)
+    if (globalUniform.frameId != 0)
     {
         const float curDiffLum = max(0.0, getLuminance(diffuse));
         const float curSpecLum = max(0.0, getLuminance(specular));
-        storeHistoryConfidence(pix, curDiffLum, curSpecLum);
+        storeHistoryConfidence(pix, curDiffLum, curSpecLum, hasChangedLights, surf.position, r.selected, signedDirectHitDist);
     }
 }

@@ -76,17 +76,16 @@ void main()
     vec3 diffuse;
     vec3 spec;
 
-    vec3 diffC1 = texelFetch(framebufNrdOutDiffSh1_Sampler, pix, 0).xyz;
-    vec3 specC1 = texelFetch(framebufNrdOutSpecSh1_Sampler, pix, 0).xyz;
-
-    diffuse = nrdYCoCgToLinear(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb);
-    spec = nrdYCoCgToLinear(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb);
-
-    if (push.denoiserType != 0)
+    if (push.denoiserType == 0)
+    {
+        diffuse = nrdYCoCgToLinear(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb);
+        spec = nrdYCoCgToLinear(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb);
+    }
+    else
     {
         const float invRelaxScale = 1.0 / getNrdRelaxRadianceScale(globalUniform.directionalLightExists);
-        diffuse *= invRelaxScale;
-        spec *= invRelaxScale;
+        diffuse = max(texelFetch(framebufNrdOutDiffuse_Sampler, pix, 0).rgb, vec3(0.0)) * invRelaxScale;
+        spec = max(texelFetch(framebufNrdOutSpecular_Sampler, pix, 0).rgb, vec3(0.0)) * invRelaxScale;
     }
 
     vec3 normal = texelFetchNormal(cbp);
@@ -104,28 +103,6 @@ void main()
     }
 
     const vec3 V = safeNormalize(-texelFetch(framebufViewDirection_Sampler, cbp, 0).xyz);
-    const float linearRoughness = alphaToNrdLinearRoughness(alphaRoughness);
-
-    const ivec2 maxPix = ivec2(int(globalUniform.renderWidth) - 1, int(globalUniform.renderHeight) - 1);
-    const ivec2 pe = clamp(pix + ivec2(1, 0), ivec2(0), maxPix);
-    const ivec2 pw = clamp(pix + ivec2(-1, 0), ivec2(0), maxPix);
-    const ivec2 pn = clamp(pix + ivec2(0, 1), ivec2(0), maxPix);
-    const ivec2 ps = clamp(pix + ivec2(0, -1), ivec2(0), maxPix);
-
-    const float zC = texelFetch(framebufNrdViewZ_Sampler, pix, 0).r;
-    const float zE = texelFetch(framebufNrdViewZ_Sampler, pe, 0).r;
-    const float zW = texelFetch(framebufNrdViewZ_Sampler, pw, 0).r;
-    const float zN = texelFetch(framebufNrdViewZ_Sampler, pn, 0).r;
-    const float zS = texelFetch(framebufNrdViewZ_Sampler, ps, 0).r;
-
-    const vec3 nE = safeNormalize(texelFetchNormal(getCheckerboardPix(pe)));
-    const vec3 nW = safeNormalize(texelFetchNormal(getCheckerboardPix(pw)));
-    const vec3 nN = safeNormalize(texelFetchNormal(getCheckerboardPix(pn)));
-    const vec3 nS = safeNormalize(texelFetchNormal(getCheckerboardPix(ps)));
-
-    const vec2 reJitter = nrdSgReJitter(diffC1, specC1, V, linearRoughness, zC, zE, zW, zN, zS, normal, nE, nW, nN, nS);
-    diffuse *= reJitter.x;
-    spec *= reJitter.y;
 
     vec3 indirDiffuse = push.denoiserType == 0
         ? nrdYCoCgToLinear(texelFetch(framebufNrdOutIndir_Sampler, pix, 0).rgb)

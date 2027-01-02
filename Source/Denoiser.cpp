@@ -383,8 +383,8 @@ void RTGL1::Denoiser::RecreateNrd( uint32_t width, uint32_t height )
 
     const nrd::DenoiserDesc primaryDescs[] = {
         { 0,
-          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR_SH
-                                                     : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR_SH },
+          currentMethod == NrdDenoiserMethod::Reblur ? nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR
+                                                     : nrd::Denoiser::RELAX_DIFFUSE_SPECULAR },
         { 1, nrd::Denoiser::SIGMA_SHADOW },
     };
     const nrd::DenoiserDesc indirDescs[] = {
@@ -502,8 +502,6 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_INDIR_HIT_DIST,
-            FI::FB_IMAGE_INDEX_NRD_DIFF_SH1,
-            FI::FB_IMAGE_INDEX_NRD_SPEC_SH1,
             FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
             FI::FB_IMAGE_INDEX_NRD_CONFIDENCE_RAW,
@@ -561,8 +559,6 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST,
             FI::FB_IMAGE_INDEX_NRD_INDIR_HIT_DIST,
-            FI::FB_IMAGE_INDEX_NRD_DIFF_SH1,
-            FI::FB_IMAGE_INDEX_NRD_SPEC_SH1,
             FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
             FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE,
@@ -571,8 +567,6 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR,
             FI::FB_IMAGE_INDEX_NRD_OUT_INDIR,
-            FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1,
-            FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1,
             FI::FB_IMAGE_INDEX_NRD_PENUMBRA,
             FI::FB_IMAGE_INDEX_NRD_OUT_SHADOW,
             FI::FB_IMAGE_INDEX_NRD_VALIDATION,
@@ -673,10 +667,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             snapshot.SetResource( type, r );
         };
 
-        setupResource( nrd::ResourceType::IN_DIFF_SH0, FI::FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST );
-        setupResource( nrd::ResourceType::IN_DIFF_SH1, FI::FB_IMAGE_INDEX_NRD_DIFF_SH1 );
-        setupResource( nrd::ResourceType::IN_SPEC_SH0, FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST );
-        setupResource( nrd::ResourceType::IN_SPEC_SH1, FI::FB_IMAGE_INDEX_NRD_SPEC_SH1 );
+        setupResource( nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_DIFFUSE_HIT_DIST );
+        setupResource( nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_SPECULAR_HIT_DIST );
         setupResource( nrd::ResourceType::IN_NORMAL_ROUGHNESS, FI::FB_IMAGE_INDEX_NRD_NORMAL_ROUGHNESS );
         setupResource( nrd::ResourceType::IN_VIEWZ, FI::FB_IMAGE_INDEX_NRD_VIEW_Z );
         setupResource( nrd::ResourceType::IN_MV, FI::FB_IMAGE_INDEX_MOTION_DLSS );
@@ -685,10 +677,8 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             setupResource( nrd::ResourceType::IN_DIFF_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_DIFF_CONFIDENCE );
             setupResource( nrd::ResourceType::IN_SPEC_CONFIDENCE, FI::FB_IMAGE_INDEX_NRD_SPEC_CONFIDENCE );
         }
-        setupResource( nrd::ResourceType::OUT_DIFF_SH0, FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE );
-        setupResource( nrd::ResourceType::OUT_DIFF_SH1, FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1 );
-        setupResource( nrd::ResourceType::OUT_SPEC_SH0, FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR );
-        setupResource( nrd::ResourceType::OUT_SPEC_SH1, FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1 );
+        setupResource( nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE );
+        setupResource( nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST, FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR );
         if( hasSun )
         {
             setupResource( nrd::ResourceType::IN_PENUMBRA, FI::FB_IMAGE_INDEX_NRD_PENUMBRA );
@@ -812,8 +802,6 @@ void RTGL1::Denoiser::Denoise( VkCommandBuffer cmd,
             FI::FB_IMAGE_INDEX_NRD_OUT_DIFFUSE,
             FI::FB_IMAGE_INDEX_NRD_OUT_SPECULAR,
             FI::FB_IMAGE_INDEX_NRD_OUT_INDIR,
-            FI::FB_IMAGE_INDEX_NRD_OUT_DIFF_SH1,
-            FI::FB_IMAGE_INDEX_NRD_OUT_SPEC_SH1,
             FI::FB_IMAGE_INDEX_NRD_OUT_SHADOW,
             FI::FB_IMAGE_INDEX_NRD_VIEW_Z,
             FI::FB_IMAGE_INDEX_ALBEDO,

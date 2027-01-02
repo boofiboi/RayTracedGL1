@@ -431,6 +431,7 @@ RTGL1::VulkanDevice::VulkanDevice( const RgInstanceCreateInfo* info )
         *shaderManager,
         *framebuffers,
         *uniform,
+        *blueNoise,
         *lightManager,
         *restirBuffers );
 

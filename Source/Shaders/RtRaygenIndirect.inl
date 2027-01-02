@@ -125,15 +125,19 @@ float evalPdfSmithGGX(const vec3 n, const vec3 v, const vec3 l, float alpha)
 
 SampleIndirect processIndirect( const uint seed, const Surface surf, out float oneOverSourcePdf )
 {
-    const float NoV = max(dot(surf.normal, surf.toViewerDir), 0.0);
-    const vec3 F = getFresnelSchlickRoughness(NoV, surf.specularColor, surf.roughness);
-    const float specWeight = max(getLuminance(F), 0.0);
-    const float diffWeight = max(getLuminance(surf.albedo) * (1.0 - specWeight), 0.0);
-    const float pSpec = clamp(specWeight / max(specWeight + diffWeight, 1e-4), 0.1, 0.9);
-
     float unusedPdf;
     vec3 bounceDir;
-    if (rnd16(seed, RANDOM_SALT_RESAMPLE_INDIRECT_BASE) < pSpec)
+    float pSpec = 0.0;
+    if (surf.roughness < 0.7)
+    {
+        const float NoV = max(dot(surf.normal, surf.toViewerDir), 0.0);
+        const vec3 F = getFresnelSchlickRoughness(NoV, surf.specularColor, surf.roughness);
+        const float specWeight = max(getLuminance(F), 0.0);
+        const float diffWeight = max(getLuminance(surf.albedo) * (1.0 - specWeight), 0.0);
+        pSpec = clamp(specWeight / max(specWeight + diffWeight, 1e-4), 0.1, 0.9);
+    }
+
+    if (pSpec > 0.0 && rnd16(seed, RANDOM_SALT_RESAMPLE_INDIRECT_BASE) < pSpec)
     {
         bounceDir = getSpecularBounce(seed,
                                       1,
@@ -154,8 +158,10 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
         return emptySampleIndirect();
     }
 
-    const float pdfMix = pSpec * evalPdfSmithGGX(surf.normal, surf.toViewerDir, bounceDir, surf.roughness) +
-                         (1.0 - pSpec) * evalPdfLambertian(surf.normal, bounceDir);
+    const float pdfMix = pSpec > 0.0
+        ? (pSpec * evalPdfSmithGGX(surf.normal, surf.toViewerDir, bounceDir, surf.roughness) +
+           (1.0 - pSpec) * evalPdfLambertian(surf.normal, bounceDir))
+        : evalPdfLambertian(surf.normal, bounceDir);
     oneOverSourcePdf = pdfMix > 1e-5 ? min(1.0 / pdfMix, 30.0) : 0.0;
 
     vec3 emis;
@@ -182,12 +188,16 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
 
     if (globalUniform.indirSecondBounce != 0)
     {
-        float oneOverPdf_Second;
-        const vec3 bounceDir_Second = getDiffuseBounce(seed, 2, hitSurf.normal, oneOverPdf_Second);
-        diffuse += processSecondDiffuseBounce(seed,
-                                              hitSurf,
-                                              bounceDir_Second,
-                                              oneOverPdf_Second);
+        const float rrSurvival = clamp(max(hitSurf.albedo.r, max(hitSurf.albedo.g, hitSurf.albedo.b)), 0.15, 1.0);
+        if (rnd16(seed, RANDOM_SALT_DIFF_BOUNCE(2) + 3u) < rrSurvival)
+        {
+            float oneOverPdf_Second;
+            const vec3 bounceDir_Second = getDiffuseBounce(seed, 2, hitSurf.normal, oneOverPdf_Second);
+            diffuse += processSecondDiffuseBounce(seed,
+                                                  hitSurf,
+                                                  bounceDir_Second,
+                                                  oneOverPdf_Second) / rrSurvival;
+        }
     }
 
     SampleIndirect s;
@@ -201,7 +211,16 @@ SampleIndirect processIndirect( const uint seed, const Surface surf, out float o
 #ifdef RT_RAYGEN_INDIRECT_INIT
 void main()
 {
-    const ivec2 pix = ivec2(gl_LaunchIDEXT.xy);
+    const ivec2 launch = ivec2(gl_LaunchIDEXT.xy);
+    const uint phase = globalUniform.frameId & 3u;
+    const int ox = int(phase & 1u);
+    const int oy = int((phase >> 1u) & 1u);
+    const ivec2 pix = ivec2(launch.x * 2 + ox, launch.y * 2 + oy);
+    if (pix.x >= int(globalUniform.renderWidth) || pix.y >= int(globalUniform.renderHeight))
+    {
+        return;
+    }
+
     const uint seed = getRandomSeed(pix, globalUniform.frameId);
     uint salt = RANDOM_SALT_RESAMPLE_INDIRECT_BASE;
 

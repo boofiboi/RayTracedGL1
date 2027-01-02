@@ -30,12 +30,15 @@ PathTracer::PathTracer( VkDevice                              _device,
                         const ShaderManager&                  _shaderManager,
                         const Framebuffers&                   _framebuffers,
                         const GlobalUniform&                  _uniform,
+                        const BlueNoise&                      _blueNoise,
                         const LightManager&                   _lightManager,
                         const RestirBuffers&                  _restirBuffers )
     : device( _device )
     , rtPipeline( std::move( _rtPipeline ) )
     , indirectFinalPipelineLayout( VK_NULL_HANDLE )
     , indirectFinalPipeline( VK_NULL_HANDLE )
+    , initialReservoirsPipelineLayout( VK_NULL_HANDLE )
+    , initialReservoirsPipeline( VK_NULL_HANDLE )
 {
     VkDescriptorSetLayout setLayouts[] = {
         _framebuffers.GetDescSetLayout(),
@@ -57,19 +60,45 @@ PathTracer::PathTracer( VkDevice                              _device,
                     VK_OBJECT_TYPE_PIPELINE_LAYOUT,
                     "Indirect Final pipeline layout" );
 
+    VkDescriptorSetLayout initResSetLayouts[] = {
+        _framebuffers.GetDescSetLayout(),
+        _uniform.GetDescSetLayout(),
+        _blueNoise.GetDescSetLayout(),
+        _lightManager.GetDescSetLayout(),
+    };
+
+    VkPipelineLayoutCreateInfo initResLayoutInfo = {
+        .sType          = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = static_cast< uint32_t >( std::size( initResSetLayouts ) ),
+        .pSetLayouts    = initResSetLayouts,
+    };
+
+    r = vkCreatePipelineLayout(
+        device, &initResLayoutInfo, nullptr, &initialReservoirsPipelineLayout );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME( device,
+                    initialReservoirsPipelineLayout,
+                    VK_OBJECT_TYPE_PIPELINE_LAYOUT,
+                    "Initial Reservoirs pipeline layout" );
+
     CreateIndirectFinalPipeline( &_shaderManager );
+    CreateInitialReservoirsPipeline( &_shaderManager );
 }
 
 PathTracer::~PathTracer()
 {
     DestroyIndirectFinalPipeline();
+    DestroyInitialReservoirsPipeline();
     vkDestroyPipelineLayout( device, indirectFinalPipelineLayout, nullptr );
+    vkDestroyPipelineLayout( device, initialReservoirsPipelineLayout, nullptr );
 }
 
 void PathTracer::OnShaderReload( const ShaderManager* shaderManager )
 {
     DestroyIndirectFinalPipeline();
+    DestroyInitialReservoirsPipeline();
     CreateIndirectFinalPipeline( shaderManager );
+    CreateInitialReservoirsPipeline( shaderManager );
 }
 
 void PathTracer::CreateIndirectFinalPipeline( const ShaderManager* shaderManager )
@@ -93,6 +122,30 @@ void PathTracer::DestroyIndirectFinalPipeline()
     {
         vkDestroyPipeline( device, indirectFinalPipeline, nullptr );
         indirectFinalPipeline = VK_NULL_HANDLE;
+    }
+}
+
+void PathTracer::CreateInitialReservoirsPipeline( const ShaderManager* shaderManager )
+{
+    VkComputePipelineCreateInfo plInfo = {
+        .sType  = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage  = shaderManager->GetStageInfo( "CInitialReservoirs" ),
+        .layout = initialReservoirsPipelineLayout,
+    };
+
+    VkResult r = vkCreateComputePipelines(
+        device, VK_NULL_HANDLE, 1, &plInfo, nullptr, &initialReservoirsPipeline );
+    VK_CHECKERROR( r );
+    SET_DEBUG_NAME(
+        device, initialReservoirsPipeline, VK_OBJECT_TYPE_PIPELINE, "Initial Reservoirs pipeline" );
+}
+
+void PathTracer::DestroyInitialReservoirsPipeline()
+{
+    if( initialReservoirsPipeline != VK_NULL_HANDLE )
+    {
+        vkDestroyPipeline( device, initialReservoirsPipeline, nullptr );
+        initialReservoirsPipeline = VK_NULL_HANDLE;
     }
 }
 
@@ -158,6 +211,7 @@ PathTracer::TraceParams PathTracer::Bind( VkCommandBuffer                  cmd,
     p.framebuffers        = std::move( framebuffers );
     p.restirBuffers       = std::move( restirBuffers );
     p.uniformDescSet      = uniform.GetDescSet( frameIndex );
+    p.blueNoiseDescSet    = blueNoise.GetDescSet();
     p.lightManagerDescSet = lightManager.GetDescSet( frameIndex );
 
     return p;
@@ -255,7 +309,27 @@ void PathTracer::CalculateInitialReservoirs( const TraceParams& params )
     params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
 
 
-    TraceRays( params.cmd, SBT_INDEX_RAYGEN_INITIAL_RESERVOIRS, params.width, params.height );
+    VkDescriptorSet sets[] = {
+        params.framebuffers->GetDescSet( params.frameIndex ),
+        params.uniformDescSet,
+        params.blueNoiseDescSet,
+        params.lightManagerDescSet,
+    };
+
+    vkCmdBindDescriptorSets( params.cmd,
+                             VK_PIPELINE_BIND_POINT_COMPUTE,
+                             initialReservoirsPipelineLayout,
+                             0,
+                             static_cast< uint32_t >( std::size( sets ) ),
+                             sets,
+                             0,
+                             nullptr );
+
+    vkCmdBindPipeline( params.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, initialReservoirsPipeline );
+
+    uint32_t wgCountX = Utils::GetWorkGroupCount( params.width, COMPUTE_COMPOSE_GROUP_SIZE_X );
+    uint32_t wgCountY = Utils::GetWorkGroupCount( params.height, COMPUTE_COMPOSE_GROUP_SIZE_Y );
+    vkCmdDispatch( params.cmd, wgCountX, wgCountY, 1 );
 }
 
 void PathTracer::TraceDirectllumination( const TraceParams& params )
@@ -301,7 +375,10 @@ void PathTracer::TraceIndirectllumination( const TraceParams& params )
         params.framebuffers->BarrierMultiple( params.cmd, params.frameIndex, fs );
 
 
-        TraceRays( params.cmd, SBT_INDEX_RAYGEN_INDIRECT_INIT, params.width, params.height );
+        TraceRays( params.cmd,
+                   SBT_INDEX_RAYGEN_INDIRECT_INIT,
+                   ( params.width + 1u ) / 2u,
+                   ( params.height + 1u ) / 2u );
     }
     {
         CmdLabel label( params.cmd, "Indirect illumination - Final" );

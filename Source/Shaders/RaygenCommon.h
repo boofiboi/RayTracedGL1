@@ -454,6 +454,16 @@ float targetPdfForLightSample(const LightSample light, const Surface surf)
     vec3 l = safeNormalize(light.position - surf.position);
     float nl = max(dot(surf.normal, l), 0.0);
     return nl * light.dw * getLuminance(light.color) * evalBRDFLambertian(1.0);
+#elif LIGHT_SAMPLE_METHOD == LIGHT_SAMPLE_METHOD_DIRECT
+    if (surf.roughness >= 0.7)
+    {
+        vec3 l = safeNormalize(light.position - surf.position);
+        float nl = max(dot(surf.normal, l), 0.0);
+        return nl * light.dw * getLuminance(light.color) * evalBRDFLambertian(1.0);
+    }
+    vec3 d, s;
+    shade(surf, light, 1.0, d, s);
+    return getLuminance(d + s);
 #else
     vec3 d, s;
     shade(surf, light, 1.0, d, s);

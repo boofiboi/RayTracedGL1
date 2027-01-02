@@ -45,6 +45,7 @@ static ShaderModuleDefinition G_SHADERS[] =
     { "RGenDirect",                 "RtRaygenDirect.rgen.spv"               },
     { "RGenIndirectInit",           "RtRaygenIndirectInit.rgen.spv"         },
     { "CIndirectFinal",             "CmIndirectFinal.comp.spv"              },
+    { "CInitialReservoirs",         "CmInitialReservoirs.comp.spv"          },
     { "RInitialReservoirs",         "RtInitialReservoirs.rgen.spv"          },
     { "RVolumetric",                "RtVolumetric.rgen.spv"                 },
     { "RMiss",                      "RtMiss.rmiss.spv"                      },

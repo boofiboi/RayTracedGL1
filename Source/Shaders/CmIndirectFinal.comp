@@ -99,12 +99,19 @@ void main()
         return;
     }
 
-    ReservoirIndirect combined = loadInitialSampleAsReservoir( pix, surf );
-
     const ivec3 chRenderArea = getCheckerboardedRenderArea( pix );
     const float motionZ      = texelFetch( framebufMotion_Sampler, pix, 0 ).z;
     const float depthCur     = texelFetch( framebufDepthWorld_Sampler, pix, 0 ).r;
     const vec2  posPrev      = getPrevScreenPos( framebufMotion_Sampler, pix );
+
+    const uint phase = globalUniform.frameId & 3u;
+    const int ox = int(phase & 1u);
+    const int oy = int((phase >> 1u) & 1u);
+    const bool isTracedThisFrame = ( ( pix.x & 1 ) == ox ) && ( ( pix.y & 1 ) == oy );
+
+    ReservoirIndirect combined = isTracedThisFrame
+        ? loadInitialSampleAsReservoir( pix, surf )
+        : emptyReservoirIndirect();
 
     int spatialSamplesCount = int( SPATIAL_SAMPLES_INDIR * getDiffuseWeight( surf.roughness ) );
 
@@ -146,17 +153,10 @@ void main()
         {
             const ivec2 maxReg = ivec2( int( globalUniform.renderWidth ) - 1, int( globalUniform.renderHeight ) - 1 );
             const ivec2 regPp = clamp( getRegularPixFromCheckerboardPix( pp ), ivec2( 0 ), maxReg );
+            prevConf = texelFetch( framebufNrdConfidenceRaw_Sampler, regPp, 0 ).r;
             if( globalUniform.frameId > 1 )
             {
-                prevConf = texelFetch( framebufNrdConfHistory_Prev_Sampler, regPp, 0 ).r;
-            }
-            if( globalUniform.changedLightCountCur != 0 || globalUniform.changedLightCountPrev != 0 )
-            {
-                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, regPp, 0 ).r );
-                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
-                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( -1, 0 ), ivec2( 0 ), maxReg ), 0 ).r );
-                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, 1 ), ivec2( 0 ), maxReg ), 0 ).r );
-                prevConf = min( prevConf, texelFetch( framebufNrdConfidenceRaw_Sampler, clamp( regPp + ivec2( 0, -1 ), ivec2( 0 ), maxReg ), 0 ).r );
+                prevConf = min( prevConf, texelFetch( framebufNrdConfHistory_Prev_Sampler, regPp, 0 ).r );
             }
         }
         normalizeReservoirIndirect( temporal, prevConf < 0.5 ? 2 : 20 );
@@ -174,6 +174,24 @@ void main()
             {
                 vec2 rndOffset = rnd8_4( seed, salt++ ).xy * 2.0 - 1.0;
                 pp = pix + ivec2( rndOffset * SPATIAL_RADIUS_INDIR );
+                pp.x = ( pp.x & ~1 ) | ox;
+                pp.y = ( pp.y & ~1 ) | oy;
+                if( pp.x < chRenderArea[ 0 ] )
+                {
+                    pp.x += 2;
+                }
+                else if( pp.x >= chRenderArea[ 1 ] )
+                {
+                    pp.x -= 2;
+                }
+                if( pp.y < 0 )
+                {
+                    pp.y += 2;
+                }
+                else if( pp.y >= int( globalUniform.renderHeight ) )
+                {
+                    pp.y -= 2;
+                }
             }
 
             {
@@ -236,6 +254,37 @@ void main()
         }
 
         combined.M = nobiasM;
+    }
+
+    if( !isTracedThisFrame && combined.M == 0 )
+    {
+        ivec2 np = ivec2( ( pix.x & ~1 ) | ox, ( pix.y & ~1 ) | oy );
+        if( np.x < chRenderArea[ 0 ] )
+        {
+            np.x += 2;
+        }
+        else if( np.x >= chRenderArea[ 1 ] )
+        {
+            np.x -= 2;
+        }
+        if( np.y < 0 )
+        {
+            np.y += 2;
+        }
+        else if( np.y >= int( globalUniform.renderHeight ) )
+        {
+            np.y -= 2;
+        }
+        if( testPixInRenderArea( np, chRenderArea ) && !isSkyPix( np ) )
+        {
+            const float depthOther  = texelFetch( framebufDepthWorld_Sampler, np, 0 ).r;
+            const vec3  normalOther = texelFetchNormal( np );
+            if( testSurfaceForReuseIndirect(
+                    chRenderArea, np, depthCur, depthOther, surf.normal, normalOther ) )
+            {
+                combined = loadInitialSampleAsReservoir( np, surf );
+            }
+        }
     }
 
     restirIndirect_StoreReservoir( pix, combined );
